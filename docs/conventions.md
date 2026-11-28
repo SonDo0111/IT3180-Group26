@@ -8,21 +8,19 @@
 
 - `main` — stable, reviewed, always builds and passes tests.
 - `develop` — integration branch for ongoing sprint work.
-- Feature/task branches created from `develop` (or `main` when agreed):
-    - `feat/<us-id>-<short-desc>` (e.g., `feat/us01-login-service`)
-    - `fix/<issue-id>-<short-desc>`
-    - `docs/<topic>` (e.g., `docs/uc1-analysis`)
-    - `chore/<topic>` (e.g., `chore/setupdb`)
+- `feat/<us-id>-<short-desc>` — new features (e.g., `feat/us01-login-service`).
+- `fix/<issue-id>-<short-desc>` — bug fixes.
+- `docs/<topic>` — documentation & analysis (e.g., `docs/uc1-analysis`).
+- `chore/<topic>` — build, DB setup, or tooling (e.g., `chore/setupdb`).
 
 ### Commit Messages (Conventional Commits)
 
 Format: `<type>(<scope>): <short imperative summary>`
 
-- Types: `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `build`, `ci`
-- Examples:
-    - `feat(auth): implement lazy unlock and 15m lockout window`
-    - `docs(uc02): add activity diagram for household registration`
-    - `test(auth): add unit tests for UC01 login scenarios`
+- **Types:** `feat`, `fix`, `docs`, `chore`, `refactor`, `test`, `build`, `ci`
+- **Example (feature):** `feat(auth): implement lazy unlock and 15m lockout window`
+- **Example (docs):** `docs(uc02): add activity diagram for household registration`
+- **Example (test):** `test(auth): add unit tests for UC01 login scenarios`
 
 ### Pull Requests & Definition of Done
 
@@ -42,24 +40,26 @@ Every PR must follow `.github/pull_request_template.md`:
 - Follow `.clang-format` (LLVM base, 4 spaces, no tabs, 100-column limit, Stroustrup braces, left-aligned pointers/references).
 - Run `clang-format` before pushing.
 - Use `#pragma once` in all headers.
-- Naming:
-    - Files: `snake_case.hpp` / `snake_case.cpp` (e.g., `payment.hpp`, `auth_service.cpp`)
-    - Classes/Structs/Enums: `PascalCase`
-    - Functions/Variables: `snake_case` (or `camelCase` — pick one as a team and keep it consistent)
-    - Constants/Enum values: `kPascalCase` or `UPPER_SNAKE_CASE`
-    - Member fields: trailing underscore `member_`
-- Modern C++ practices:
-    - Prefer `std::unique_ptr` / value semantics over raw owning pointers.
-    - Mark read-only methods `const`, single-arg constructors `explicit`, and enums `enum class`.
-    - Use parameterized SQL queries only (never concatenate user input into SQL strings).
+
+### Naming
+
+- **Files:** `snake_case.hpp` / `snake_case.cpp` (e.g., `payment.hpp`, `auth_service.cpp`)
+- **Classes / Structs / Enums:** `PascalCase`
+- **Functions / Variables:** `snake_case` (or `camelCase` — pick one as a team and keep it consistent)
+- **Constants / Enum values:** `kPascalCase` or `UPPER_SNAKE_CASE`
+- **Member fields:** trailing underscore (`member_`)
+
+### Modern C++ Practices
+
+- Prefer `std::unique_ptr` / value semantics over raw owning pointers.
+- Mark read-only methods `const`, single-arg constructors `explicit`, and enums `enum class`.
+- Use parameterized SQL queries only (never concatenate user input into SQL strings).
 
 ---
 
 ## 3. Database & Migration Conventions
 
-- Migration files live in `db/migrations/` with paired files:
-    - `NNN_<action>_<table_or_topic>.up.sql`
-    - `NNN_<action>_<table_or_topic>.down.sql`
+- Store paired migration files in `db/migrations/`: `NNN_<action>_<topic>.up.sql` and `NNN_<action>_<topic>.down.sql`.
 - Wrap every migration in `BEGIN; ... COMMIT;`.
 - Never edit an already-merged migration; create a new numbered migration instead.
 - Coordinate migration numbers across the team (check `main` / `develop` before picking `NNN`).
@@ -69,7 +69,5 @@ Every PR must follow `.github/pull_request_template.md`:
 
 ## 4. Analysis & Documentation Conventions
 
-- Place use-case analysis under `docs/analysis/ucXX/`:
-    - `docs/analysis/ucXX/spec.md` (copy from `docs/analysis/TEMPLATE.md`)
-    - `docs/analysis/ucXX/diagrams/*.puml` (include shared `style.iuml`)
-- Keep sprint plans and retrospectives in `docs/sprints/sprint-XX.md`.
+- Place use-case specs at `docs/analysis/ucXX/spec.md` and PlantUML diagrams at `docs/analysis/ucXX/diagrams/*.puml` (using shared `style.iuml`).
+- Track sprint backlogs, priorities (`P0`/`P1`/`P2`), and progress on the team's **GitHub Project** board (link PRs with `Closes #<issue>`).
