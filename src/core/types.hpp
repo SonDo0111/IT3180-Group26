@@ -6,19 +6,13 @@
 #include <string>
 #include <string_view>
 
-namespace it3180
-{
+namespace it3180 {
 
 using TimePoint = std::chrono::system_clock::time_point;
 
-enum class Role
-{
-    BQT,
-    ThuQuy
-};
+enum class Role { BQT, ThuQuy };
 
-enum class Permission
-{
+enum class Permission {
     ManageHousehold,
     ManageResident,
     ViewHousehold,
@@ -27,24 +21,16 @@ enum class Permission
     ViewReport
 };
 
-struct Result
-{
+struct Result {
     bool success{false};
     std::string message{};
 
-    static Result ok(std::string msg = "Thanh cong")
-    {
-        return Result{true, std::move(msg)};
-    }
+    static Result ok(std::string msg = "Thanh cong") { return Result{true, std::move(msg)}; }
 
-    static Result fail(std::string msg)
-    {
-        return Result{false, std::move(msg)};
-    }
+    static Result fail(std::string msg) { return Result{false, std::move(msg)}; }
 };
 
-struct YmdDate
-{
+struct YmdDate {
     int year{0};
     int month{0};
     int day{0};
@@ -56,21 +42,16 @@ struct YmdDate
 
     bool operator<(const YmdDate& other) const
     {
-        if (year != other.year)
-        {
+        if (year != other.year) {
             return year < other.year;
         }
-        if (month != other.month)
-        {
+        if (month != other.month) {
             return month < other.month;
         }
         return day < other.day;
     }
 
-    bool operator>(const YmdDate& other) const
-    {
-        return other < *this;
-    }
+    bool operator>(const YmdDate& other) const { return other < *this; }
 };
 
 std::string trimCopy(std::string_view input);
