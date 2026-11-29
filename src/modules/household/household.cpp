@@ -1,6 +1,5 @@
 #include "modules/household/household.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <sstream>
 

@@ -1,6 +1,5 @@
 #include "core/types.hpp"
 
-#include <algorithm>
 #include <cctype>
 #include <ctime>
 #include <iomanip>
