@@ -1,0 +1,249 @@
+#include "core/auth_interface.hpp"
+#include "core/types.hpp"
+#include "modules/household/household.hpp"
+
+#include <cassert>
+#include <chrono>
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <unordered_map>
+
+namespace {
+
+using namespace it3180;
+using namespace std::chrono_literals;
+
+class FakeSessionAuthorizer final : public ISessionAuthorizer {
+public:
+    void addSession(std::string token, std::string username, Role role)
+    {
+        sessions_[std::move(token)] = SessionInfo{std::move(username), role};
+    }
+
+    Result authorizeAction(std::string_view session_token, Permission required_permission,
+                           TimePoint /*now*/) override
+    {
+        auto it = sessions_.find(std::string(session_token));
+        if (it == sessions_.end()) {
+            return Result::fail("Phien dang nhap khong hop le.");
+        }
+        if (!hasPermission(it->second.role, required_permission)) {
+            return Result::fail("Khong co quyen thuc hien chuc nang nay.");
+        }
+        return Result::ok();
+    }
+
+    std::optional<SessionInfo> getSessionInfo(std::string_view session_token) const override
+    {
+        auto it = sessions_.find(std::string(session_token));
+        if (it == sessions_.end()) {
+            return std::nullopt;
+        }
+        return it->second;
+    }
+
+private:
+    std::unordered_map<std::string, SessionInfo> sessions_{};
+};
+
+void testRbacEnforcement()
+{
+    FakeSessionAuthorizer auth;
+    auth.addSession("tok_bqt", "bqt_admin", Role::BQT);
+    auth.addSession("tok_cashier", "cashier_user", Role::ThuQuy);
+
+    TimePoint t0 = std::chrono::system_clock::now();
+    HouseholdService hh_service(auth);
+
+    Result bqt_create = hh_service.createHousehold(
+        "tok_bqt", HouseholdInput{"1001", "10", "80.0", "Pham Van A", "0909000111", "2025-01-01"},
+        t0);
+    assert(bqt_create.success);
+
+    // ThuQuy cannot add residents
+    Result cashier_add = hh_service.addResident(
+        "tok_cashier", "1001",
+        ResidentInput{"Pham Van A", "1980-01-01", "Nam", "Chu ho", "001080000001"},
+        YmdDate{2026, 11, 26}, t0);
+    assert(!cashier_add.success);
+
+    // Invalid token is rejected
+    Result invalid_tok = hh_service.createHousehold(
+        "bad_token", HouseholdInput{"1002", "10", "70.0", "Le Van B", "0909000222", "2025-01-01"},
+        t0);
+    assert(!invalid_tok.success);
+
+    std::cout << "[PASS] RBAC: Household/Resident authorization checks passed.\n";
+}
+
+void testUs03Scenarios()
+{
+    FakeSessionAuthorizer auth;
+    auth.addSession("tok_bqt", "bqt_admin", Role::BQT);
+    TimePoint t0 = std::chrono::system_clock::now();
+
+    HouseholdService hh_service(auth);
+    const std::string token = "tok_bqt";
+
+    // US-03 Scenario 1: Valid household creation appears in list
+    Result s1 = hh_service.createHousehold(
+        token, HouseholdInput{"1205", "12", "75.0", "Nguyen Van An", "0901234567", "2025-02-01"},
+        t0);
+    assert(s1.success);
+    assert(hh_service.listHouseholds().size() == 1);
+
+    // US-03 Scenario 2: Missing required field fails and does not save
+    Result s2 = hh_service.createHousehold(
+        token, HouseholdInput{"1206", "12", "75.0", "", "0901234567", "2025-02-01"}, t0);
+    assert(!s2.success);
+    assert(hh_service.listHouseholds().size() == 1);
+
+    // US-03 Scenario 3: Duplicate apartment code warns and fails
+    Result s3 = hh_service.createHousehold(
+        token, HouseholdInput{"1205", "12", "80.0", "Tran Van B", "0911222333", "2025-03-01"}, t0);
+    assert(!s3.success);
+
+    // US-03 Scenario 4: Area <= 0 or non-numeric fails
+    Result s4_zero = hh_service.createHousehold(
+        token, HouseholdInput{"1207", "12", "0", "Tran Van B", "0911222333", "2025-03-01"}, t0);
+    assert(!s4_zero.success);
+    Result s4_neg = hh_service.createHousehold(
+        token, HouseholdInput{"1207", "12", "-45.5", "Tran Van B", "0911222333", "2025-03-01"}, t0);
+    assert(!s4_neg.success);
+    Result s4_nan = hh_service.createHousehold(
+        token, HouseholdInput{"1207", "12", "75m2", "Tran Van B", "0911222333", "2025-03-01"}, t0);
+    assert(!s4_nan.success);
+
+    // US-03 Scenario 5: Floor outside 06-30 or bad 4-digit apartment code fails
+    Result s5_low_floor = hh_service.createHousehold(
+        token, HouseholdInput{"0501", "05", "70.0", "Le Van C", "0922333444", "2025-03-01"}, t0);
+    assert(!s5_low_floor.success);
+    Result s5_high_floor = hh_service.createHousehold(
+        token, HouseholdInput{"3101", "31", "70.0", "Le Van C", "0922333444", "2025-03-01"}, t0);
+    assert(!s5_high_floor.success);
+    Result s5_bad_fmt = hh_service.createHousehold(
+        token, HouseholdInput{"A1205", "12", "70.0", "Le Van C", "0922333444", "2025-03-01"}, t0);
+    assert(!s5_bad_fmt.success);
+
+    // US-03 Scenario 6 & 7: Issue fee notice before updating area; update logs history and only
+    // affects subsequent fee notices
+    Result inv1 = hh_service.issueFeeNotice(token, "1205", "2026-10", 6000.0, t0);
+    assert(inv1.success);
+
+    Result s6 = hh_service.updateHousehold(
+        token, "1205",
+        HouseholdInput{"1205", "12", "85.0", "Nguyen Van An", "0988777666", "2025-02-01"},
+        t0 + 1min);
+    assert(s6.success);
+
+    auto history = hh_service.getChangeHistory("1205");
+    assert(history.size() == 1);
+    assert(history[0].changed_by == "bqt_admin");
+    assert(std::abs(history[0].old_area_m2 - 75.0) < 1e-6);
+    assert(std::abs(history[0].new_area_m2 - 85.0) < 1e-6);
+
+    Result inv2 = hh_service.issueFeeNotice(token, "1205", "2026-11", 6000.0, t0 + 2min);
+    assert(inv2.success);
+
+    auto notices = hh_service.getFeeNotices("1205");
+    assert(notices.size() == 2);
+    assert(std::abs(notices[0].billed_area_m2 - 75.0) < 1e-6);
+    assert(std::abs(notices[0].total_fee - 450000.0) < 1e-6);
+    assert(std::abs(notices[1].billed_area_m2 - 85.0) < 1e-6);
+    assert(std::abs(notices[1].total_fee - 510000.0) < 1e-6);
+
+    std::cout << "[PASS] US-03: All 7 Gherkin scenarios passed.\n";
+}
+
+void testUs04Scenarios()
+{
+    FakeSessionAuthorizer auth;
+    auth.addSession("tok_bqt", "bqt_admin", Role::BQT);
+    TimePoint t0 = std::chrono::system_clock::now();
+    const std::string token = "tok_bqt";
+
+    HouseholdService hh_service(auth);
+    hh_service.createHousehold(
+        token, HouseholdInput{"1502", "15", "90.0", "Tran Thi Binh", "0912345678", "2025-01-10"},
+        t0);
+
+    YmdDate today{2026, 11, 26};
+
+    // US-04 Scenario 1: Add valid adult resident with 12-digit CCCD
+    Result s1 = hh_service.addResident(
+        token, "1502", ResidentInput{"Tran Thi Binh", "1985-05-20", "Nu", "Chu ho", "001185012345"},
+        today, t0);
+    assert(s1.success);
+
+    // US-04 Scenario 2: Missing required field fails
+    Result s2 = hh_service.addResident(
+        token, "1502", ResidentInput{"", "1990-01-01", "Nam", "Em trai", "001090012345"}, today,
+        t0);
+    assert(!s2.success);
+
+    // US-04 Scenario 3: Duplicate CCCD fails
+    Result s3 = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", "001185012345"},
+        today, t0);
+    assert(!s3.success);
+
+    // US-04 Scenario 4: CCCD not 12 digits or contains non-digit characters fails
+    Result s4_short = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", "00118501"},
+        today, t0);
+    assert(!s4_short.success);
+    Result s4_alpha = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", "00118501234A"},
+        today, t0);
+    assert(!s4_alpha.success);
+
+    // US-04 Scenario 5: Resident under 14 years old with empty CCCD succeeds
+    Result s5 = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Bao Nam", "2018-08-12", "Nam", "Con", ""}, today, t0);
+    assert(s5.success);
+
+    // Adult (>= 14) with empty CCCD fails
+    Result s5_adult_empty = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", ""}, today, t0);
+    assert(!s5_adult_empty.success);
+
+    // US-04 Scenario 6: Adding a second head of household ("Chu ho") fails
+    Result s6 = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chu ho", "001084098765"},
+        today, t0);
+    assert(!s6.success);
+
+    // US-04 Scenario 7: Birth date in the future fails
+    Result s7 = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Tuong Lai", "2027-01-01", "Nam", "Con", ""}, today,
+        t0);
+    assert(!s7.success);
+
+    // Add valid spouse so household has 3 residents
+    Result add_spouse = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", "001084098765"},
+        today, t0);
+    assert(add_spouse.success);
+
+    // US-04 Scenario 8: Viewing household details displays all residents of the household
+    auto details = hh_service.getHouseholdDetails("1502");
+    assert(details.has_value());
+    assert(details->residents.size() == 3);
+    assert(details->residents[0].full_name == "Tran Thi Binh");
+    assert(details->residents[1].full_name == "Nguyen Bao Nam");
+    assert(details->residents[2].full_name == "Nguyen Van X");
+
+    std::cout << "[PASS] US-04: All 8 Gherkin scenarios passed.\n";
+}
+
+} // namespace
+
+int main()
+{
+    testRbacEnforcement();
+    testUs03Scenarios();
+    testUs04Scenarios();
+    std::cout << "=== ALL US-03 & US-04 HOUSEHOLD UNIT TESTS PASSED ===\n";
+    return 0;
+}
