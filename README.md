@@ -1,4 +1,4 @@
-# GEMINI.md - IT3180 Group 26 Project Guidelines
+# README.md - IT3180 Group 26 Project Guidelines
 
 ## Project Overview
 
@@ -38,6 +38,7 @@ IT3180-Group26/
 |   |-- app/              # Application entrypoint (main executable, UI/CLI controllers)
 |   |-- core/             # Core shared infrastructure (DB abstraction, models, utilities)
 |   `-- modules/          # Business domain modules:
+|       |-- auth/         # Authentication, registration, sessions and RBAC
 |       |-- household/    # Residents, apartments, household registration and status
 |       |-- fee/          # Fee definitions (maintenance, parking, utilities, donations)
 |       |-- payment/      # Billing invoices, payment processing, transaction records
@@ -53,11 +54,12 @@ IT3180-Group26/
 ### Module Responsibilities
 
 1. **`src/core/`**: Shared foundation components including database connectivity, logging, configuration management, and base domain classes.
-2. **`src/modules/household/`**: Handles apartment units, household registries (ho khau), resident profiles (nhan khau), and residency status changes (tam tru, tam vang).
-3. **`src/modules/fee/`**: Manages fee policies, mandatory rates (phi dich vu, phi gui xe), and voluntary contributions (quy khuyen hoc, quy vi nguoi ngheo).
-4. **`src/modules/payment/`**: Tracks monthly invoices, payment receipts, balance calculation, and overdue statuses.
-5. **`src/modules/report/`**: Generates financial statistics, demographic reports, and revenue collection metrics.
-6. **`src/app/`**: Composes the modules and serves the user interface (CLI menu or GUI) and application lifecycle.
+2. **`src/modules/auth/`**: Handles authentication, account registration, password changes, session management, and role-based access control.
+3. **`src/modules/household/`**: Handles apartment units, household registries (ho khau), resident profiles (nhan khau), and residency status changes (tam tru, tam vang).
+4. **`src/modules/fee/`**: Manages fee policies, mandatory rates (phi dich vu, phi gui xe), and voluntary contributions (quy khuyen hoc, quy vi nguoi ngheo).
+5. **`src/modules/payment/`**: Tracks monthly invoices, payment receipts, balance calculation, and overdue statuses.
+6. **`src/modules/report/`**: Generates financial statistics, demographic reports, and revenue collection metrics.
+7. **`src/app/`**: Composes the modules and serves the user interface (CLI menu or GUI) and application lifecycle.
 
 ---
 
