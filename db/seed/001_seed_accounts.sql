@@ -7,7 +7,7 @@
 --     2. thuquy01      (THU_QUY, ACTIVE)   - Password: Thuquy@123
 --     3. user_disabled (THU_QUY, DISABLED) - Password: Password@123
 --     4. user_locked   (THU_QUY, LOCKED)   - Password: Password@123 (Khóa còn hiệu lực 10m)
---     5. user_expired  (THU_QUY, LOCKED)   - Password: Password@123 (Khóa hết hạn 15m trước -> Lazy Unlock)
+--     5. user_expired  (THU_QUY, LOCKED)   - Password: Password@123 (Khóa hết hạn 20m trước -> Lazy Unlock)
 --     6. user_attempts (THU_QUY, ACTIVE)   - Password: Password@123 (failed_attempt_count = 4)
 --
 -- Password hashes được sinh theo chuẩn Bcrypt (cost = 10):
@@ -19,13 +19,14 @@
 BEGIN;
 
 -- 1. Xóa dữ liệu cũ (theo thứ tự quan hệ khóa ngoại) để đảm bảo tính Idempotent khi chạy lại
+-- CHỈ DÙNG ĐỂ TEST
 DELETE FROM login_history;
 DELETE FROM sessions;
 DELETE FROM accounts;
 
 -- 2. Thêm dữ liệu tài khoản mẫu
 INSERT INTO accounts (
-    id ,
+    id,
     username,
     password_hash,
     role,
@@ -36,7 +37,7 @@ INSERT INTO accounts (
     version,
     created_at,
     updated_at
-)OVERRIDING SYSTEM VALUE VALUES
+) OVERRIDING SYSTEM VALUE VALUES
     -- (1) Tài khoản Quản trị viên (BQT) hoạt động bình thường
     (
         1,
@@ -97,7 +98,7 @@ INSERT INTO accounts (
         NOW() - INTERVAL '5 minutes'
     ),
 
-    -- (5) Tài khoản bị khóa (LOCKED) nhưng đã HẾT HẠN (quá 15 phút) -> Kiểm thử Lazy Unlock
+    -- (5) Tài khoản đã hết thời hạn khóa -> Kiểm thử Lazy Unlock
     (
         5,
         'user_expired',
@@ -112,7 +113,8 @@ INSERT INTO accounts (
         NOW() - INTERVAL '35 minutes'
     ),
 
-    -- (6) Tài khoản đã nhập sai 4 lần trong vòng 2 phút qua -> Lần sai tiếp theo sẽ kích hoạt khóa
+    -- (6) Tài khoản đã nhập sai 4 lần liên tiếp.
+    -- Nếu lần thứ 5 tiếp tục sai, lần đăng nhập thứ 6 sẽ kích hoạt khóa 15 phút.
     (
         6,
         'user_attempts',
@@ -128,8 +130,8 @@ INSERT INTO accounts (
     );
 
 -- Đồng bộ giá trị sequence của Identity column với ID lớn nhất vừa chèn
-SELECT SETVAL(pg_get_serial_sequence('accounts', 'id'), COALESCE(MAX(id), 1)) FROM accounts;
-
+SELECT SETVAL(pg_get_serial_sequence('accounts', 'id'), MAX(id))
+FROM accounts;
 -- 3. Thêm một số bản ghi mẫu cho lịch sử đăng nhập (Audit Log)
 INSERT INTO login_history (
     account_id,
@@ -137,7 +139,7 @@ INSERT INTO login_history (
     occurred_at,
     result,
     source_info
-) OVERRIDING SYSTEM VALUE VALUES
+) VALUES
     -- Đăng nhập thành công của admin
     (
         1,
@@ -162,6 +164,7 @@ INSERT INTO login_history (
         'FAILED_ACCOUNT_LOCKED',
         'CLI / Localhost (127.0.0.1)'
     ),
+    
     -- Đăng nhập thất bại do username không tồn tại (account_id = NULL)
     (
         NULL,
