@@ -43,10 +43,11 @@ Every PR must follow `.github/pull_request_template.md`:
 
 ### Naming
 
-- **Files:** `snake_case.hpp` / `snake_case.cpp` (e.g., `payment.hpp`, `auth_service.cpp`)
+- **Files:** `snake_case.hpp` / `snake_case.cpp`
 - **Classes / Structs / Enums:** `PascalCase`
-- **Functions / Variables:** `snake_case` (or `camelCase` — pick one as a team and keep it consistent)
-- **Constants / Enum values:** `kPascalCase` or `UPPER_SNAKE_CASE`
+- **Functions / Methods:** `camelCase`
+- **Variables / Parameters / Local names:** `snake_case`
+- **Constants / Enum values:** `kPascalCase` 
 - **Member fields:** trailing underscore (`member_`)
 
 ### Modern C++ Practices
