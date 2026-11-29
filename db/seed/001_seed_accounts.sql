@@ -130,8 +130,7 @@ INSERT INTO accounts (
     );
 
 -- Đồng bộ giá trị sequence của Identity column với ID lớn nhất vừa chèn
-SELECT SETVAL(pg_get_serial_sequence('accounts', 'id'), MAX(id))
-FROM accounts;
+SELECT SETVAL(pg_get_serial_sequence('accounts', 'id'), COALESCE(MAX(id), 1)) FROM accounts;
 -- 3. Thêm một số bản ghi mẫu cho lịch sử đăng nhập (Audit Log)
 INSERT INTO login_history (
     account_id,
@@ -139,7 +138,7 @@ INSERT INTO login_history (
     occurred_at,
     result,
     source_info
-) VALUES
+) OVERRIDING SYSTEM VALUE VALUES
     -- Đăng nhập thành công của admin
     (
         1,
