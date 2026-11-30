@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  pull_request:
+    branches:
+      - main
+      - develop
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Unit Tests (C++20)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake --preset default
+
+      - name: Build
+        run: cmake --build --preset default --parallel
+
+      - name: Run Unit Tests (CTest)
+        run: ctest --preset default --output-on-failure
+
+  db-migrations-and-seed:
+    name: PostgreSQL Migrations & Seed
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: app_user
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: apartment_db
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U app_user -d apartment_db"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure psql client is available
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+
+      - name: Run migrations (up -> down -> up)
+        env:
+          DB_URL: postgres://app_user:ci_test_password@127.0.0.1:5432/apartment_db?sslmode=disable
+        run: |
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/db/migrations:/migrations:ro" \
+            migrate/migrate:v4.20.1 -path=/migrations -database="$DB_URL" up
+
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/db/migrations:/migrations:ro" \
+            migrate/migrate:v4.20.1 -path=/migrations -database="$DB_URL" down -all
+
+          docker run --rm --network host \
+            -v "${{ github.workspace }}/db/migrations:/migrations:ro" \
+            migrate/migrate:v4.20.1 -path=/migrations -database="$DB_URL" up
+
+      - name: Run seed script twice (verify idempotency)
+        env:
+          PGPASSWORD: ci_test_password
+        run: |
+          psql -h 127.0.0.1 -U app_user -d apartment_db -v ON_ERROR_STOP=1 -f db/seed/seed.sql
+          psql -h 127.0.0.1 -U app_user -d apartment_db -v ON_ERROR_STOP=1 -f db/seed/seed.sql
