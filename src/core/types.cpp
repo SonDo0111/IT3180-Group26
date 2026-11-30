@@ -1,6 +1,7 @@
 #include "core/types.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -42,7 +43,7 @@ std::optional<double> parseDoubleStrict(std::string_view input)
     std::size_t idx = 0;
     try {
         double val = std::stod(trimmed, &idx);
-        if (idx != trimmed.size()) {
+        if (idx != trimmed.size() || !std::isfinite(val)) {
             return std::nullopt;
         }
         return val;

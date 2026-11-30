@@ -114,6 +114,13 @@ void testUs03Scenarios()
     Result s4_nan = hh_service.createHousehold(
         token, HouseholdInput{"1207", "12", "75m2", "Tran Van B", "0911222333", "2025-03-01"}, t0);
     assert(!s4_nan.success);
+    Result s4_inf = hh_service.createHousehold(
+        token, HouseholdInput{"1207", "12", "inf", "Tran Van B", "0911222333", "2025-03-01"}, t0);
+    assert(!s4_inf.success);
+    Result s4_infinity = hh_service.createHousehold(
+        token, HouseholdInput{"1207", "12", "infinity", "Tran Van B", "0911222333", "2025-03-01"},
+        t0);
+    assert(!s4_infinity.success);
 
     // US-03 Scenario 5: Floor outside 06-30 or bad 4-digit apartment code fails
     Result s5_low_floor = hh_service.createHousehold(
@@ -237,10 +244,32 @@ void testUs04Scenarios()
     std::cout << "[PASS] US-04: All 8 Gherkin scenarios passed.\n";
 }
 
+void testParseDoubleStrict()
+{
+    auto valid = parseDoubleStrict("75.5");
+    assert(valid.has_value() && valid.value() == 75.5);
+
+    auto valid_trimmed = parseDoubleStrict("  120.0  ");
+    assert(valid_trimmed.has_value() && valid_trimmed.value() == 120.0);
+
+    assert(!parseDoubleStrict("").has_value());
+    assert(!parseDoubleStrict("abc").has_value());
+    assert(!parseDoubleStrict("75.5m2").has_value());
+    assert(!parseDoubleStrict("inf").has_value());
+    assert(!parseDoubleStrict("+inf").has_value());
+    assert(!parseDoubleStrict("-inf").has_value());
+    assert(!parseDoubleStrict("infinity").has_value());
+    assert(!parseDoubleStrict("nan").has_value());
+    assert(!parseDoubleStrict("-nan").has_value());
+
+    std::cout << "[PASS] Utility: parseDoubleStrict finite number validation passed.\n";
+}
+
 } // namespace
 
 int main()
 {
+    testParseDoubleStrict();
     testRbacEnforcement();
     testUs03Scenarios();
     testUs04Scenarios();
