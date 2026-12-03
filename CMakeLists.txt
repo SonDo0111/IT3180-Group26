@@ -11,7 +11,9 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(apartment_core
     src/core/types.cpp
+    src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
+    src/modules/household/api/household_controller.cpp
 )
 
 target_include_directories(apartment_core PUBLIC

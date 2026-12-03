@@ -1,6 +1,7 @@
 #include "core/types.hpp"
 
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <iomanip>
 #include <sstream>
@@ -42,7 +43,7 @@ std::optional<double> parseDoubleStrict(std::string_view input)
     std::size_t idx = 0;
     try {
         double val = std::stod(trimmed, &idx);
-        if (idx != trimmed.size()) {
+        if (idx != trimmed.size() || !std::isfinite(val)) {
             return std::nullopt;
         }
         return val;
@@ -52,7 +53,7 @@ std::optional<double> parseDoubleStrict(std::string_view input)
     }
 }
 
-// These functions are file-scoped helper
+// These functions are file-scoped helpers
 namespace {
 
 bool isLeapYear(int year) { return (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0); }
@@ -154,6 +155,27 @@ std::string roleToString(Role role)
             return "ThuQuy";
     }
     return "Unknown";
+}
+
+int errorCodeToHttpStatus(ErrorCode code, int success_status)
+{
+    switch (code) {
+        case ErrorCode::kNone:
+            return success_status;
+        case ErrorCode::kInvalidInput:
+            return 400;
+        case ErrorCode::kUnauthorized:
+            return 401;
+        case ErrorCode::kForbidden:
+            return 403;
+        case ErrorCode::kNotFound:
+            return 404;
+        case ErrorCode::kConflict:
+            return 409;
+        case ErrorCode::kInternalError:
+            return 500;
+    }
+    return 500;
 }
 
 } // namespace it3180

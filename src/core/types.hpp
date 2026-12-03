@@ -21,13 +21,30 @@ enum class Permission {
     ViewReport
 };
 
+enum class ErrorCode {
+    kNone,
+    kInvalidInput,
+    kUnauthorized,
+    kForbidden,
+    kNotFound,
+    kConflict,
+    kInternalError
+};
+
 struct Result {
     bool success{false};
     std::string message{};
+    ErrorCode code{ErrorCode::kNone};
 
-    static Result ok(std::string msg = "Thanh cong") { return Result{true, std::move(msg)}; }
+    static Result ok(std::string msg = "Thanh cong")
+    {
+        return Result{true, std::move(msg), ErrorCode::kNone};
+    }
 
-    static Result fail(std::string msg) { return Result{false, std::move(msg)}; }
+    static Result fail(std::string msg, ErrorCode err_code = ErrorCode::kInvalidInput)
+    {
+        return Result{false, std::move(msg), err_code};
+    }
 };
 
 struct YmdDate {
@@ -62,5 +79,6 @@ int calculateAgeYears(const YmdDate& birth_date, const YmdDate& current_date);
 std::string formatTimePoint(TimePoint tp);
 bool hasPermission(Role role, Permission permission);
 std::string roleToString(Role role);
+int errorCodeToHttpStatus(ErrorCode code, int success_status = 200);
 
 } // namespace it3180
