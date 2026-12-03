@@ -2,7 +2,7 @@
 
 ## Liên kết Issue
 
-Closes #
+Refs # (closes nếu chắc chắn PR đó hoàn thành Issue)
 
 ## Mô tả thay đổi
 
