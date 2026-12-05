@@ -66,4 +66,32 @@ struct Household {
     std::vector<Resident> residents{};
 };
 
+// US-05: Temporary Stay / Temporary Absence
+enum class TemporaryResidencyType { kTemporaryStay, kTemporaryAbsence };
+
+enum class TemporaryResidencyStatus { kActive, kEnded };
+
+struct TemporaryResidencyInput {
+    TemporaryResidencyType type{TemporaryResidencyType::kTemporaryStay};
+    std::string start_date{};
+    std::string end_date{};
+    std::string reason{};
+    std::string permanent_address{};
+    std::string destination_address{};
+};
+
+struct TemporaryResidencyRecord {
+    std::uint64_t record_id{0};
+    std::uint64_t resident_id{0};
+    std::string apartment_code{};
+    TemporaryResidencyType type{TemporaryResidencyType::kTemporaryStay};
+    std::string start_date{};
+    std::string end_date{};
+    std::string reason{};
+    std::string permanent_address{};
+    std::string destination_address{};
+    TemporaryResidencyStatus status{TemporaryResidencyStatus::kActive};
+    std::string recorded_by{};
+};
+
 } // namespace it3180

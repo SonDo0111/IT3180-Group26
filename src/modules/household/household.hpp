@@ -46,6 +46,12 @@ public:
     Result removeResident(std::string_view session_token, std::uint64_t resident_id,
                           TimePoint now = std::chrono::system_clock::now());
 
+    // US-05: Record temporary stay / temporary absence
+    Result recordTemporaryResidency(std::string_view session_token, std::uint64_t resident_id,
+                                    const TemporaryResidencyInput& input,
+                                    const YmdDate& current_date = YmdDate{2026, 11, 26},
+                                    TimePoint now = std::chrono::system_clock::now());
+
     // Authorized queries aligned with docs/api-contract.md
     Result getHouseholdDetailsAuthorized(std::string_view session_token,
                                          std::string_view apartment_code,
@@ -65,11 +71,22 @@ public:
                                    std::vector<Resident>& out_residents,
                                    TimePoint now = std::chrono::system_clock::now()) const;
 
+    Result getTemporaryResidencyHistoryAuthorized(
+        std::string_view session_token, std::uint64_t resident_id,
+        std::vector<TemporaryResidencyRecord>& out_records,
+        const YmdDate& current_date = YmdDate{2026, 11, 26},
+        TimePoint now = std::chrono::system_clock::now()) const;
+
     // Direct repository queries (for internal module callers and unit tests)
     std::optional<Household> getHouseholdDetails(std::string_view apartment_code) const;
     std::vector<Household> listHouseholds() const;
     std::vector<HouseholdChangeLog> getChangeHistory(std::string_view apartment_code) const;
     std::vector<FeeNoticeSnapshot> getFeeNotices(std::string_view apartment_code) const;
+    std::vector<TemporaryResidencyRecord>
+    getTemporaryResidencyHistory(std::uint64_t resident_id,
+                                 const YmdDate& current_date = YmdDate{2026, 11, 26}) const;
+    std::vector<TemporaryResidencyRecord>
+    listTemporaryResidencies(const YmdDate& current_date = YmdDate{2026, 11, 26}) const;
 
 private:
     static Result validateHouseholdInput(const HouseholdInput& input, int& out_floor,
