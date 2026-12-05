@@ -70,6 +70,19 @@ public:
                          const YmdDate& current_date = YmdDate{2026, 11, 26},
                          TimePoint now = std::chrono::system_clock::now());
 
+    // POST /api/residents/{id}/events (BQT) -> 201 Created (US-05)
+    ApiResponse<EmptyPayload>
+    handleRecordTemporaryResidency(std::string_view session_token, std::uint64_t resident_id,
+                                   const TemporaryResidencyInput& input,
+                                   const YmdDate& current_date = YmdDate{2026, 11, 26},
+                                   TimePoint now = std::chrono::system_clock::now());
+
+    // GET /api/residents/{id}/events (BQT) -> 200 OK (US-05)
+    ApiResponse<std::vector<TemporaryResidencyRecord>>
+    handleGetTemporaryResidencyHistory(std::string_view session_token, std::uint64_t resident_id,
+                                       const YmdDate& current_date = YmdDate{2026, 11, 26},
+                                       TimePoint now = std::chrono::system_clock::now()) const;
+
 private:
     HouseholdService& service_;
 };
