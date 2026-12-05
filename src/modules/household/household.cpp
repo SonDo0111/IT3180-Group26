@@ -1,5 +1,7 @@
 #include "modules/household/household.hpp"
 
+#include "modules/household/infra/in_memory_household_repository.hpp"
+
 #include <cctype>
 #include <sstream>
 
@@ -19,7 +21,16 @@ std::string toLowerAscii(std::string_view s)
 
 } // namespace
 
-HouseholdService::HouseholdService(ISessionAuthorizer& auth_service) : auth_service_(auth_service)
+HouseholdService::HouseholdService(ISessionAuthorizer& auth_service)
+    : auth_service_(auth_service),
+      owned_repository_(std::make_unique<InMemoryHouseholdRepository>()),
+      repository_(*owned_repository_)
+{
+}
+
+HouseholdService::HouseholdService(ISessionAuthorizer& auth_service,
+                                   IHouseholdRepository& repository)
+    : auth_service_(auth_service), owned_repository_(nullptr), repository_(repository)
 {
 }
 
@@ -42,40 +53,45 @@ Result HouseholdService::validateHouseholdInput(const HouseholdInput& input, int
     // US-03 Scenario 2: Missing required fields
     if (apt.empty() || flr_str.empty() || area_str.empty() || head.empty() || phone.empty() ||
         move_in.empty()) {
-        return Result::fail("Vui long nhap day du cac truong bat buoc cua ho gia dinh.");
+        return Result::fail("Vui long nhap day du cac truong bat buoc cua ho gia dinh.",
+                            ErrorCode::kInvalidInput);
     }
 
     // US-03 Scenario 5: Apartment code must be 4 digits (2-digit floor 06-30 + 2-digit unit > 00)
     if (apt.size() != 4 || !isAllDigits(apt)) {
         return Result::fail(
             "So can ho sai dinh dang (phai gom 4 chu so: 2 chu so tang va 2 chu so thu tu, vi du "
-            "1205).");
+            "1205).",
+            ErrorCode::kInvalidInput);
     }
 
     int apt_floor = std::stoi(apt.substr(0, 2));
     int apt_unit = std::stoi(apt.substr(2, 2));
     if (apt_floor < 6 || apt_floor > 30 || apt_unit <= 0) {
-        return Result::fail("Tang can ho phai nam trong khoang 06-30 va so thu tu can ho hop le.");
+        return Result::fail("Tang can ho phai nam trong khoang 06-30 va so thu tu can ho hop le.",
+                            ErrorCode::kInvalidInput);
     }
 
     if (!isAllDigits(flr_str)) {
-        return Result::fail("Tang phai la so nguyen hop le.");
+        return Result::fail("Tang phai la so nguyen hop le.", ErrorCode::kInvalidInput);
     }
     out_floor = std::stoi(flr_str);
     if (out_floor < 6 || out_floor > 30 || out_floor != apt_floor) {
         return Result::fail(
-            "Tang nhap vao phai nam trong khoang 06-30 va khop voi 2 chu so dau cua so can ho.");
+            "Tang nhap vao phai nam trong khoang 06-30 va khop voi 2 chu so dau cua so can ho.",
+            ErrorCode::kInvalidInput);
     }
 
-    // US-03 Scenario 4: Area must be a valid number > 0
+    // US-03 Scenario 4: Area must be a valid finite number > 0
     auto parsed_area = parseDoubleStrict(area_str);
     if (!parsed_area.has_value() || parsed_area.value() <= 0.0) {
-        return Result::fail("Dien tich can ho phai la so lon hon 0.");
+        return Result::fail("Dien tich can ho phai la so lon hon 0.", ErrorCode::kInvalidInput);
     }
     out_area = parsed_area.value();
 
     if (!parseIsoDate(move_in).has_value()) {
-        return Result::fail("Ngay bat dau cu tru khong dung dinh dang YYYY-MM-DD.");
+        return Result::fail("Ngay bat dau cu tru khong dung dinh dang YYYY-MM-DD.",
+                            ErrorCode::kInvalidInput);
     }
 
     return Result::ok();
@@ -99,8 +115,9 @@ Result HouseholdService::createHousehold(std::string_view session_token,
     std::string apt = trimCopy(input.apartment_code);
 
     // US-03 Scenario 3: Duplicate apartment code warning
-    if (households_.find(apt) != households_.end()) {
-        return Result::fail("Canh bao trung: So can ho " + apt + " da ton tai trong he thong.");
+    if (repository_.existsHousehold(apt)) {
+        return Result::fail("Canh bao trung: So can ho " + apt + " da ton tai trong he thong.",
+                            ErrorCode::kConflict);
     }
 
     Household hh{};
@@ -111,9 +128,7 @@ Result HouseholdService::createHousehold(std::string_view session_token,
     hh.phone_number = trimCopy(input.phone_number);
     hh.move_in_date = trimCopy(input.move_in_date);
 
-    households_.emplace(apt, std::move(hh));
-    insertion_order_.push_back(apt);
-
+    repository_.saveHousehold(hh);
     return Result::ok("Them ho so ho gia dinh thanh cong.");
 }
 
@@ -127,9 +142,10 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     }
 
     std::string target_apt = trimCopy(apartment_code);
-    auto it = households_.find(target_apt);
-    if (it == households_.end()) {
-        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + target_apt + ".");
+    auto existing_opt = repository_.findHouseholdByCode(target_apt);
+    if (!existing_opt.has_value()) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + target_apt + ".",
+                            ErrorCode::kNotFound);
     }
 
     int floor_val = 0;
@@ -140,11 +156,12 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     }
 
     std::string new_apt = trimCopy(updated_input.apartment_code);
-    if (new_apt != target_apt && households_.find(new_apt) != households_.end()) {
-        return Result::fail("Canh bao trung: So can ho " + new_apt + " da ton tai trong he thong.");
+    if (new_apt != target_apt && repository_.existsHousehold(new_apt)) {
+        return Result::fail("Canh bao trung: So can ho " + new_apt + " da ton tai trong he thong.",
+                            ErrorCode::kConflict);
     }
 
-    Household& hh = it->second;
+    Household hh = existing_opt.value();
     double old_area = hh.area_m2;
     std::string old_head = hh.head_name;
     std::string old_phone = hh.phone_number;
@@ -154,6 +171,8 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     hh.head_name = trimCopy(updated_input.head_name);
     hh.phone_number = trimCopy(updated_input.phone_number);
     hh.move_in_date = trimCopy(updated_input.move_in_date);
+
+    repository_.updateHousehold(hh);
 
     std::string actor = "system";
     auto sess = auth_service_.getSessionInfo(session_token);
@@ -174,7 +193,7 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     log_entry.summary = summary.str();
     log_entry.old_area_m2 = old_area;
     log_entry.new_area_m2 = hh.area_m2;
-    change_logs_.push_back(std::move(log_entry));
+    repository_.appendChangeLog(log_entry);
 
     return Result::ok("Cap nhat thong tin ho gia dinh va luu lich su thay doi thanh cong.");
 }
@@ -190,20 +209,19 @@ Result HouseholdService::issueFeeNotice(std::string_view session_token,
     }
 
     std::string apt = trimCopy(apartment_code);
-    auto it = households_.find(apt);
-    if (it == households_.end()) {
-        return Result::fail("Khong tim thay ho gia dinh.");
+    auto hh_opt = repository_.findHouseholdByCode(apt);
+    if (!hh_opt.has_value()) {
+        return Result::fail("Khong tim thay ho gia dinh.", ErrorCode::kNotFound);
     }
 
     // US-03 Scenario 7: Snapshot the household's current area_m2 at notice creation time
     FeeNoticeSnapshot notice{};
-    notice.notice_id = "INV-" + std::to_string(next_notice_id_++);
     notice.apartment_code = apt;
     notice.billing_period = trimCopy(billing_period);
-    notice.billed_area_m2 = it->second.area_m2;
+    notice.billed_area_m2 = hh_opt->area_m2;
     notice.rate_per_m2 = rate_per_m2;
     notice.total_fee = notice.billed_area_m2 * rate_per_m2;
-    fee_notices_.push_back(std::move(notice));
+    repository_.saveFeeNotice(std::move(notice));
 
     return Result::ok("Lap thong bao phi thanh cong.");
 }
@@ -219,9 +237,9 @@ Result HouseholdService::addResident(std::string_view session_token,
     }
 
     std::string apt = trimCopy(apartment_code);
-    auto it = households_.find(apt);
-    if (it == households_.end()) {
-        return Result::fail("Ho gia dinh khong ton tai.");
+    auto hh_opt = repository_.findHouseholdByCode(apt);
+    if (!hh_opt.has_value()) {
+        return Result::fail("Ho gia dinh khong ton tai.", ErrorCode::kNotFound);
     }
 
     std::string name = trimCopy(input.full_name);
@@ -234,17 +252,20 @@ Result HouseholdService::addResident(std::string_view session_token,
     if (name.empty() || bdate_str.empty() || gender.empty() || relation.empty()) {
         return Result::fail(
             "Vui long nhap day du thong tin nhan khau bat buoc (ho ten, ngay sinh, gioi tinh, quan "
-            "he voi chu ho).");
+            "he voi chu ho).",
+            ErrorCode::kInvalidInput);
     }
 
     auto parsed_bdate = parseIsoDate(bdate_str);
     if (!parsed_bdate.has_value()) {
-        return Result::fail("Ngay sinh khong hop le (dinh dang YYYY-MM-DD).");
+        return Result::fail("Ngay sinh khong hop le (dinh dang YYYY-MM-DD).",
+                            ErrorCode::kInvalidInput);
     }
 
     // US-04 Scenario 7: Birth date cannot be in the future
     if (parsed_bdate.value() > current_date) {
-        return Result::fail("Ngay sinh khong duoc nam sau ngay hien tai.");
+        return Result::fail("Ngay sinh khong duoc nam sau ngay hien tai.",
+                            ErrorCode::kInvalidInput);
     }
 
     int age = calculateAgeYears(parsed_bdate.value(), current_date);
@@ -253,32 +274,33 @@ Result HouseholdService::addResident(std::string_view session_token,
     // digits)
     if (cccd.empty()) {
         if (age >= 14) {
-            return Result::fail("Nhan khau tu 14 tuoi tro len bat buoc phai nhap CCCD 12 chu so.");
+            return Result::fail("Nhan khau tu 14 tuoi tro len bat buoc phai nhap CCCD 12 chu so.",
+                                ErrorCode::kInvalidInput);
         }
     }
     else {
         if (cccd.size() != 12 || !isAllDigits(cccd)) {
-            return Result::fail("CCCD khong hop le: Phai gom dung 12 chu so.");
+            return Result::fail("CCCD khong hop le: Phai gom dung 12 chu so.",
+                                ErrorCode::kInvalidInput);
         }
         // US-04 Scenario 3: Duplicate CCCD check across all residents
-        if (cccd_index_.find(cccd) != cccd_index_.end()) {
-            return Result::fail("Canh bao trung: So dinh danh (CCCD) " + cccd + " da ton tai.");
+        if (repository_.existsCccd(cccd)) {
+            return Result::fail("Canh bao trung: So dinh danh (CCCD) " + cccd + " da ton tai.",
+                                ErrorCode::kConflict);
         }
     }
 
-    Household& hh = it->second;
-
     // US-04 Scenario 6: Only one head of household ("Chu ho") per household
     if (isHeadRelation(relation)) {
-        for (const Resident& existing : hh.residents) {
+        for (const Resident& existing : hh_opt->residents) {
             if (isHeadRelation(existing.relation_to_head)) {
-                return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.");
+                return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.",
+                                    ErrorCode::kConflict);
             }
         }
     }
 
     Resident res{};
-    res.resident_id = next_resident_id_++;
     res.apartment_code = apt;
     res.full_name = name;
     res.birth_date = bdate_str;
@@ -286,11 +308,7 @@ Result HouseholdService::addResident(std::string_view session_token,
     res.relation_to_head = relation;
     res.cccd = cccd;
 
-    if (!cccd.empty()) {
-        cccd_index_[cccd] = res.resident_id;
-    }
-    hh.residents.push_back(std::move(res));
-
+    repository_.addResident(apt, std::move(res));
     return Result::ok("Them nhan khau vao ho thanh cong.");
 }
 
@@ -303,6 +321,11 @@ Result HouseholdService::updateResident(std::string_view session_token, std::uin
         return auth;
     }
 
+    auto existing_res_opt = repository_.findResidentById(resident_id);
+    if (!existing_res_opt.has_value()) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+
     std::string name = trimCopy(updated_input.full_name);
     std::string bdate_str = trimCopy(updated_input.birth_date);
     std::string gender = trimCopy(updated_input.gender);
@@ -310,60 +333,53 @@ Result HouseholdService::updateResident(std::string_view session_token, std::uin
     std::string cccd = trimCopy(updated_input.cccd);
 
     if (name.empty() || bdate_str.empty() || gender.empty() || relation.empty()) {
-        return Result::fail("Vui long nhap day du thong tin nhan khau bat buoc.");
+        return Result::fail("Vui long nhap day du thong tin nhan khau bat buoc.",
+                            ErrorCode::kInvalidInput);
     }
 
     auto parsed_bdate = parseIsoDate(bdate_str);
     if (!parsed_bdate.has_value() || parsed_bdate.value() > current_date) {
-        return Result::fail("Ngay sinh khong hop le hoac nam sau ngay hien tai.");
+        return Result::fail("Ngay sinh khong hop le hoac nam sau ngay hien tai.",
+                            ErrorCode::kInvalidInput);
     }
 
     int age = calculateAgeYears(parsed_bdate.value(), current_date);
     if (cccd.empty()) {
         if (age >= 14) {
-            return Result::fail("Nhan khau tu 14 tuoi tro len bat buoc phai nhap CCCD 12 chu so.");
+            return Result::fail("Nhan khau tu 14 tuoi tro len bat buoc phai nhap CCCD 12 chu so.",
+                                ErrorCode::kInvalidInput);
         }
     }
     else {
         if (cccd.size() != 12 || !isAllDigits(cccd)) {
-            return Result::fail("CCCD khong hop le: Phai gom dung 12 chu so.");
+            return Result::fail("CCCD khong hop le: Phai gom dung 12 chu so.",
+                                ErrorCode::kInvalidInput);
         }
-        auto idx_it = cccd_index_.find(cccd);
-        if (idx_it != cccd_index_.end() && idx_it->second != resident_id) {
-            return Result::fail("Canh bao trung: So dinh danh (CCCD) " + cccd + " da ton tai.");
+        if (repository_.existsCccd(cccd, resident_id)) {
+            return Result::fail("Canh bao trung: So dinh danh (CCCD) " + cccd + " da ton tai.",
+                                ErrorCode::kConflict);
         }
     }
 
-    for (auto& [apt_code, hh] : households_) {
-        for (Resident& res : hh.residents) {
-            if (res.resident_id == resident_id) {
-                if (isHeadRelation(relation)) {
-                    for (const Resident& other : hh.residents) {
-                        if (other.resident_id != resident_id &&
-                            isHeadRelation(other.relation_to_head)) {
-                            return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.");
-                        }
-                    }
-                }
-
-                if (!res.cccd.empty()) {
-                    cccd_index_.erase(res.cccd);
-                }
-                if (!cccd.empty()) {
-                    cccd_index_[cccd] = resident_id;
-                }
-
-                res.full_name = name;
-                res.birth_date = bdate_str;
-                res.gender = gender;
-                res.relation_to_head = relation;
-                res.cccd = cccd;
-                return Result::ok("Cap nhat nhan khau thanh cong.");
+    if (isHeadRelation(relation)) {
+        auto residents = repository_.findResidentsByApartment(existing_res_opt->apartment_code);
+        for (const Resident& other : residents) {
+            if (other.resident_id != resident_id && isHeadRelation(other.relation_to_head)) {
+                return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.",
+                                    ErrorCode::kConflict);
             }
         }
     }
 
-    return Result::fail("Khong tim thay nhan khau.");
+    Resident updated = existing_res_opt.value();
+    updated.full_name = name;
+    updated.birth_date = bdate_str;
+    updated.gender = gender;
+    updated.relation_to_head = relation;
+    updated.cccd = cccd;
+
+    repository_.updateResident(updated);
+    return Result::ok("Cap nhat nhan khau thanh cong.");
 }
 
 Result HouseholdService::removeResident(std::string_view session_token, std::uint64_t resident_id,
@@ -374,68 +390,103 @@ Result HouseholdService::removeResident(std::string_view session_token, std::uin
         return auth;
     }
 
-    for (auto& [apt_code, hh] : households_) {
-        for (auto it = hh.residents.begin(); it != hh.residents.end(); ++it) {
-            if (it->resident_id == resident_id) {
-                if (!it->cccd.empty()) {
-                    cccd_index_.erase(it->cccd);
-                }
-                hh.residents.erase(it);
-                return Result::ok("Xoa nhan khau thanh cong.");
-            }
-        }
+    if (!repository_.removeResident(resident_id)) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+    return Result::ok("Xoa nhan khau thanh cong.");
+}
+
+Result HouseholdService::getHouseholdDetailsAuthorized(std::string_view session_token,
+                                                       std::string_view apartment_code,
+                                                       std::optional<Household>& out_household,
+                                                       TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
+    if (!auth.success) {
+        return auth;
     }
 
-    return Result::fail("Khong tim thay nhan khau.");
+    std::string apt = trimCopy(apartment_code);
+    out_household = repository_.findHouseholdByCode(apt);
+    if (!out_household.has_value()) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    return Result::ok();
+}
+
+Result HouseholdService::listHouseholdsAuthorized(std::string_view session_token,
+                                                  std::vector<Household>& out_households,
+                                                  TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    out_households = repository_.findAllHouseholds();
+    return Result::ok();
+}
+
+Result HouseholdService::getChangeHistoryAuthorized(std::string_view session_token,
+                                                    std::string_view apartment_code,
+                                                    std::vector<HouseholdChangeLog>& out_history,
+                                                    TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageHousehold, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    if (!repository_.existsHousehold(apt)) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    out_history = repository_.findChangeLogsByApartment(apt);
+    return Result::ok();
+}
+
+Result HouseholdService::listResidentsAuthorized(std::string_view session_token,
+                                                 std::string_view apartment_code,
+                                                 std::vector<Resident>& out_residents,
+                                                 TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    if (!repository_.existsHousehold(apt)) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    out_residents = repository_.findResidentsByApartment(apt);
+    return Result::ok();
 }
 
 std::optional<Household>
 HouseholdService::getHouseholdDetails(std::string_view apartment_code) const
 {
-    auto it = households_.find(trimCopy(apartment_code));
-    if (it == households_.end()) {
-        return std::nullopt;
-    }
-    return it->second;
+    return repository_.findHouseholdByCode(trimCopy(apartment_code));
 }
 
 std::vector<Household> HouseholdService::listHouseholds() const
 {
-    std::vector<Household> result;
-    result.reserve(insertion_order_.size());
-    for (const std::string& apt : insertion_order_) {
-        auto it = households_.find(apt);
-        if (it != households_.end()) {
-            result.push_back(it->second);
-        }
-    }
-    return result;
+    return repository_.findAllHouseholds();
 }
 
 std::vector<HouseholdChangeLog>
 HouseholdService::getChangeHistory(std::string_view apartment_code) const
 {
-    std::string apt = trimCopy(apartment_code);
-    std::vector<HouseholdChangeLog> result;
-    for (const HouseholdChangeLog& entry : change_logs_) {
-        if (entry.apartment_code == apt) {
-            result.push_back(entry);
-        }
-    }
-    return result;
+    return repository_.findChangeLogsByApartment(trimCopy(apartment_code));
 }
 
 std::vector<FeeNoticeSnapshot>
 HouseholdService::getFeeNotices(std::string_view apartment_code) const
 {
-    std::string apt = trimCopy(apartment_code);
-    std::vector<FeeNoticeSnapshot> result;
-    for (const FeeNoticeSnapshot& notice : fee_notices_) {
-        if (notice.apartment_code == apt) {
-            result.push_back(notice);
-        }
-    }
-    return result;
+    return repository_.findFeeNoticesByApartment(trimCopy(apartment_code));
 }
 
 } // namespace it3180
