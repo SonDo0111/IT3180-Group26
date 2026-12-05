@@ -40,6 +40,12 @@ public:
     virtual std::optional<Resident> findResidentById(std::uint64_t resident_id) const = 0;
     virtual std::vector<Resident>
     findResidentsByApartment(std::string_view apartment_code) const = 0;
+
+    // Temporary stay / temporary absence operations (US-05)
+    virtual std::uint64_t addTemporaryResidency(TemporaryResidencyRecord record) = 0;
+    virtual std::vector<TemporaryResidencyRecord>
+    findTemporaryResidenciesByResident(std::uint64_t resident_id) const = 0;
+    virtual std::vector<TemporaryResidencyRecord> findAllTemporaryResidencies() const = 0;
 };
 
 } // namespace it3180
