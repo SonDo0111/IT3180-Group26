@@ -14,6 +14,9 @@ add_library(apartment_core
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
     src/modules/household/api/household_controller.cpp
+    src/modules/report/infra/in_memory_payment_history_provider.cpp
+    src/modules/report/report.cpp
+    src/modules/report/api/report_controller.cpp
 )
 
 target_include_directories(apartment_core PUBLIC
@@ -33,3 +36,10 @@ add_executable(unit_tests
 target_link_libraries(unit_tests PRIVATE apartment_core)
 
 add_test(NAME US03_US04_Household_UnitTests COMMAND unit_tests)
+
+add_executable(us11_unit_tests
+    tests/unit/test_us11_household_lookup.cpp
+)
+target_link_libraries(us11_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US11_HouseholdLookup_UnitTests COMMAND us11_unit_tests)
