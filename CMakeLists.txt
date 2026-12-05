@@ -33,3 +33,10 @@ add_executable(unit_tests
 target_link_libraries(unit_tests PRIVATE apartment_core)
 
 add_test(NAME US03_US04_Household_UnitTests COMMAND unit_tests)
+
+add_executable(us17_unit_tests
+    tests/unit/test_us17_resident_lifecycle.cpp
+)
+target_link_libraries(us17_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US17_ResidentLifecycle_UnitTests COMMAND us17_unit_tests)

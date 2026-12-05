@@ -108,4 +108,62 @@ HouseholdController::handleUpdateResident(std::string_view session_token, std::u
     return ApiResponse<EmptyPayload>{200, true, res.message, EmptyPayload{}};
 }
 
+ApiResponse<EmptyPayload>
+HouseholdController::handleRecordNewbornBirth(std::string_view session_token,
+                                              std::string_view apartment_code,
+                                              const NewbornInput& input,
+                                              const YmdDate& current_date, TimePoint now)
+{
+    Result res =
+        service_.recordNewbornBirth(session_token, apartment_code, input, current_date, now);
+    if (!res.success) {
+        return ApiResponse<EmptyPayload>{errorCodeToHttpStatus(res.code), false, res.message,
+                                         std::nullopt};
+    }
+    return ApiResponse<EmptyPayload>{201, true, res.message, EmptyPayload{}};
+}
+
+ApiResponse<EmptyPayload> HouseholdController::handleRecordResidentMoveOut(
+    std::string_view session_token, std::uint64_t resident_id, std::string_view move_out_date,
+    std::string_view destination_address, std::optional<std::uint64_t> new_head_resident_id,
+    TimePoint now)
+{
+    Result res = service_.recordResidentMoveOut(session_token, resident_id, move_out_date,
+                                                destination_address, new_head_resident_id, now);
+    if (!res.success) {
+        return ApiResponse<EmptyPayload>{errorCodeToHttpStatus(res.code), false, res.message,
+                                         std::nullopt};
+    }
+    return ApiResponse<EmptyPayload>{201, true, res.message, EmptyPayload{}};
+}
+
+ApiResponse<EmptyPayload> HouseholdController::handleRecordResidentDeath(
+    std::string_view session_token, std::uint64_t resident_id, std::string_view death_date,
+    const YmdDate& current_date, std::optional<std::uint64_t> new_head_resident_id, TimePoint now)
+{
+    Result res = service_.recordResidentDeath(session_token, resident_id, death_date, current_date,
+                                              new_head_resident_id, now);
+    if (!res.success) {
+        return ApiResponse<EmptyPayload>{errorCodeToHttpStatus(res.code), false, res.message,
+                                         std::nullopt};
+    }
+    return ApiResponse<EmptyPayload>{201, true, res.message, EmptyPayload{}};
+}
+
+ApiResponse<std::vector<ResidentLifecycleEventRecord>>
+HouseholdController::handleGetResidentLifecycleEvents(std::string_view session_token,
+                                                      std::uint64_t resident_id,
+                                                      TimePoint now) const
+{
+    std::vector<ResidentLifecycleEventRecord> events;
+    Result res =
+        service_.getResidentLifecycleEventsAuthorized(session_token, resident_id, events, now);
+    if (!res.success) {
+        return ApiResponse<std::vector<ResidentLifecycleEventRecord>>{
+            errorCodeToHttpStatus(res.code), false, res.message, std::nullopt};
+    }
+    return ApiResponse<std::vector<ResidentLifecycleEventRecord>>{200, true, res.message,
+                                                                  std::move(events)};
+}
+
 } // namespace it3180

@@ -43,6 +43,8 @@ struct ResidentInput {
     std::string cccd{};
 };
 
+enum class ResidentStatus { kResiding, kMovedOut, kDeceased };
+
 struct Resident {
     std::uint64_t resident_id{0};
     std::string apartment_code{};
@@ -51,6 +53,7 @@ struct Resident {
     std::string gender{};
     std::string relation_to_head{};
     std::string cccd{};
+    ResidentStatus status{ResidentStatus::kResiding};
 };
 
 struct Household {
@@ -61,6 +64,27 @@ struct Household {
     std::string phone_number{};
     std::string move_in_date{};
     std::vector<Resident> residents{};
+};
+
+// US-17: Newborn Birth, Move-Out, and Death Lifecycle Events
+enum class ResidentLifecycleEventType { kBirth, kMoveOut, kDeath };
+
+struct NewbornInput {
+    std::string full_name{};
+    std::string birth_date{};
+    std::string gender{};
+    std::string relation_to_head{};
+};
+
+struct ResidentLifecycleEventRecord {
+    std::uint64_t event_id{0};
+    std::uint64_t resident_id{0};
+    std::string apartment_code{};
+    ResidentLifecycleEventType event_type{ResidentLifecycleEventType::kBirth};
+    std::string event_date{};
+    std::string destination_address{};
+    std::string note{};
+    std::string recorded_by{};
 };
 
 } // namespace it3180

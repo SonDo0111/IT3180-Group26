@@ -137,6 +137,7 @@ bool InMemoryHouseholdRepository::updateResident(const Resident& updated_residen
                 res.gender = updated_resident.gender;
                 res.relation_to_head = updated_resident.relation_to_head;
                 res.cccd = updated_resident.cccd;
+                res.status = updated_resident.status;
                 return true;
             }
         }
@@ -181,6 +182,27 @@ InMemoryHouseholdRepository::findResidentsByApartment(std::string_view apartment
         return {};
     }
     return it->second.residents;
+}
+
+std::uint64_t
+InMemoryHouseholdRepository::addResidentLifecycleEvent(ResidentLifecycleEventRecord event)
+{
+    event.event_id = next_event_id_++;
+    std::uint64_t assigned_id = event.event_id;
+    lifecycle_events_.push_back(std::move(event));
+    return assigned_id;
+}
+
+std::vector<ResidentLifecycleEventRecord>
+InMemoryHouseholdRepository::findResidentLifecycleEventsByResident(std::uint64_t resident_id) const
+{
+    std::vector<ResidentLifecycleEventRecord> result;
+    for (const ResidentLifecycleEventRecord& ev : lifecycle_events_) {
+        if (ev.resident_id == resident_id) {
+            result.push_back(ev);
+        }
+    }
+    return result;
 }
 
 } // namespace it3180

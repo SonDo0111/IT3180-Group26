@@ -40,6 +40,11 @@ public:
     virtual std::optional<Resident> findResidentById(std::uint64_t resident_id) const = 0;
     virtual std::vector<Resident>
     findResidentsByApartment(std::string_view apartment_code) const = 0;
+
+    // Resident lifecycle events (US-17: Birth, Move-out, Death)
+    virtual std::uint64_t addResidentLifecycleEvent(ResidentLifecycleEventRecord event) = 0;
+    virtual std::vector<ResidentLifecycleEventRecord>
+    findResidentLifecycleEventsByResident(std::uint64_t resident_id) const = 0;
 };
 
 } // namespace it3180

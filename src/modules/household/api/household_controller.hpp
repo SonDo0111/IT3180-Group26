@@ -70,6 +70,32 @@ public:
                          const YmdDate& current_date = YmdDate{2026, 11, 26},
                          TimePoint now = std::chrono::system_clock::now());
 
+    // POST /api/households/{code}/births (BQT) -> 201 Created (US-17)
+    ApiResponse<EmptyPayload>
+    handleRecordNewbornBirth(std::string_view session_token, std::string_view apartment_code,
+                             const NewbornInput& input,
+                             const YmdDate& current_date = YmdDate{2026, 11, 26},
+                             TimePoint now = std::chrono::system_clock::now());
+
+    // POST /api/residents/{id}/events [MOVE_OUT] (BQT) -> 201 Created (US-17)
+    ApiResponse<EmptyPayload> handleRecordResidentMoveOut(
+        std::string_view session_token, std::uint64_t resident_id, std::string_view move_out_date,
+        std::string_view destination_address,
+        std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
+        TimePoint now = std::chrono::system_clock::now());
+
+    // POST /api/residents/{id}/events [DEATH] (BQT) -> 201 Created (US-17)
+    ApiResponse<EmptyPayload> handleRecordResidentDeath(
+        std::string_view session_token, std::uint64_t resident_id, std::string_view death_date,
+        const YmdDate& current_date = YmdDate{2026, 11, 26},
+        std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
+        TimePoint now = std::chrono::system_clock::now());
+
+    // GET /api/residents/{id}/events (BQT) -> 200 OK (US-17)
+    ApiResponse<std::vector<ResidentLifecycleEventRecord>>
+    handleGetResidentLifecycleEvents(std::string_view session_token, std::uint64_t resident_id,
+                                     TimePoint now = std::chrono::system_clock::now()) const;
+
 private:
     HouseholdService& service_;
 };
