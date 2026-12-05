@@ -53,6 +53,8 @@ struct Resident {
     std::string cccd{};
 };
 
+enum class HouseholdStatus { kActive, kMovedOut };
+
 struct Household {
     std::string apartment_code{};
     int floor{0};
@@ -60,6 +62,7 @@ struct Household {
     std::string head_name{};
     std::string phone_number{};
     std::string move_in_date{};
+    HouseholdStatus status{HouseholdStatus::kActive};
     std::vector<Resident> residents{};
 };
 
