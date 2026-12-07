@@ -11,6 +11,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(apartment_core
     src/core/types.cpp
+    src/modules/auth/service/auth_service.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
     src/modules/household/api/household_controller.cpp
@@ -33,3 +34,10 @@ add_executable(unit_tests
 target_link_libraries(unit_tests PRIVATE apartment_core)
 
 add_test(NAME US03_US04_Household_UnitTests COMMAND unit_tests)
+
+add_executable(auth_unit_tests
+    tests/unit/test_us01_auth.cpp
+)
+target_link_libraries(auth_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US01_Auth_UnitTests COMMAND auth_unit_tests)

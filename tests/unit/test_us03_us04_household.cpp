@@ -36,7 +36,8 @@ public:
         return Result::ok();
     }
 
-    std::optional<SessionInfo> getSessionInfo(std::string_view session_token) const override
+    std::optional<SessionInfo> getSessionInfo(std::string_view session_token,
+                                              TimePoint /*now*/) const override
     {
         auto it = sessions_.find(std::string(session_token));
         if (it == sessions_.end()) {

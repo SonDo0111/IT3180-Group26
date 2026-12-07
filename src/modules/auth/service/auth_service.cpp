@@ -17,13 +17,13 @@ constexpr std::string_view kDummyBcryptHash =
 
 } // namespace
 
-AuthService::AuthService(IAuthRepository& repo, IPasswordHasher& hasher, IClock& clock)
-    : repo_(repo), hasher_(hasher), clock_(clock)
+AuthService::AuthService(IAuthRepository& repo, IPasswordHasher& hasher)
+    : repo_(repo), hasher_(hasher)
 {
 }
 
 LoginResult AuthService::login(std::string_view raw_username, std::string_view password,
-                               std::optional<std::string> source_info)
+                               std::optional<std::string> source_info, TimePoint now)
 {
     const std::string username = trimCopy(raw_username);
 
@@ -37,8 +37,6 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
             .message = "Username and password are required and must be within length limits.",
         };
     }
-
-    const TimePoint now = clock_.now();
 
     // Account lookup
     auto account_opt = repo_.findAccountByUsername(username);
@@ -161,24 +159,24 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     };
 }
 
-Result AuthService::logout(std::string_view session_id)
+Result AuthService::logout(std::string_view session_id, TimePoint now)
 {
     const std::string token = trimCopy(session_id);
     if (token.empty()) {
-        return Result::fail("Invalid session token.");
+        return Result::fail("Invalid session token.", ErrorCode::kUnauthorized);
     }
 
     auto session_opt = repo_.findSessionById(token);
     if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
-        return Result::fail("Session is invalid or already ended.");
+        return Result::fail("Session is invalid or already ended.", ErrorCode::kUnauthorized);
     }
 
     Session session = *session_opt;
     session.status = SessionStatus::LoggedOut;
-    session.ended_at = clock_.now();
+    session.ended_at = now;
 
     if (!repo_.updateSession(session)) {
-        return Result::fail("Failed to end session.");
+        return Result::fail("Failed to end session.", ErrorCode::kInternalError);
     }
     return Result::ok("Logged out successfully.");
 }
@@ -188,12 +186,12 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
 {
     const std::string token = trimCopy(session_token);
     if (token.empty()) {
-        return Result::fail("Authentication required.");
+        return Result::fail("Authentication required.", ErrorCode::kUnauthorized);
     }
 
     auto session_opt = repo_.findSessionById(token);
     if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
-        return Result::fail("Session is invalid or inactive.");
+        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
     }
 
     Session session = *session_opt;
@@ -201,25 +199,27 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
         session.status = SessionStatus::Expired;
         session.ended_at = now;
         (void)repo_.updateSession(session);
-        return Result::fail("Session expired due to inactivity. Please log in again.");
+        return Result::fail("Session expired due to inactivity. Please log in again.",
+                            ErrorCode::kUnauthorized);
     }
 
     auto account_opt = repo_.findAccountById(session.account_id);
     if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
-        return Result::fail("Account is no longer active.");
+        return Result::fail("Account is no longer active.", ErrorCode::kUnauthorized);
     }
 
     session.last_activity_at = now;
     (void)repo_.updateSession(session);
 
     if (!hasPermission(account_opt->role, required_permission)) {
-        return Result::fail("Permission denied.");
+        return Result::fail("Permission denied.", ErrorCode::kForbidden);
     }
 
     return Result::ok();
 }
 
-std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_token) const
+std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_token,
+                                                       TimePoint now) const
 {
     const std::string token = trimCopy(session_token);
     if (token.empty()) {
@@ -231,7 +231,7 @@ std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_
         return std::nullopt;
     }
 
-    if ((clock_.now() - session_opt->last_activity_at) > kSessionIdleTimeout) {
+    if ((now - session_opt->last_activity_at) > kSessionIdleTimeout) {
         return std::nullopt;
     }
 

@@ -24,17 +24,20 @@ public:
     static constexpr std::chrono::minutes kLockoutDuration{15};
     static constexpr std::chrono::minutes kSessionIdleTimeout{30};
 
-    AuthService(IAuthRepository& repo, IPasswordHasher& hasher, IClock& clock);
+    AuthService(IAuthRepository& repo, IPasswordHasher& hasher);
 
     LoginResult login(std::string_view raw_username, std::string_view password,
-                      std::optional<std::string> source_info = std::nullopt);
+                      std::optional<std::string> source_info = std::nullopt,
+                      TimePoint now = std::chrono::system_clock::now());
 
-    Result logout(std::string_view session_id);
+    Result logout(std::string_view session_id, TimePoint now = std::chrono::system_clock::now());
 
     Result authorizeAction(std::string_view session_token, Permission required_permission,
-                           TimePoint now) override;
+                           TimePoint now = std::chrono::system_clock::now()) override;
 
-    std::optional<SessionInfo> getSessionInfo(std::string_view session_token) const override;
+    std::optional<SessionInfo>
+    getSessionInfo(std::string_view session_token,
+                   TimePoint now = std::chrono::system_clock::now()) const override;
 
 private:
     void recordLoginAttempt(std::optional<std::int64_t> account_id,
@@ -44,7 +47,6 @@ private:
 
     IAuthRepository& repo_;
     IPasswordHasher& hasher_;
-    IClock& clock_;
 };
 
 } // namespace it3180::auth

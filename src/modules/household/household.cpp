@@ -175,7 +175,7 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     repository_.updateHousehold(hh);
 
     std::string actor = "system";
-    auto sess = auth_service_.getSessionInfo(session_token);
+    auto sess = auth_service_.getSessionInfo(session_token, now);
     if (sess.has_value()) {
         actor = sess->username;
     }
