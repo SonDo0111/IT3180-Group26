@@ -1,0 +1,262 @@
+#include "modules/auth/service/auth_service.hpp"
+
+#include "core/types.hpp"
+#include "modules/auth/domain/auth_models.hpp"
+
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace it3180::auth {
+
+namespace {
+
+// Precomputed bcrypt (cost 10) dummy hash to equalize timing when username is not found
+constexpr std::string_view kDummyBcryptHash =
+    "$2b$10$2baUveKB1NMeCiTDbvrByegG2AAayLwQ3XCL84rzjcZwK9iEIujei";
+
+} // namespace
+
+AuthService::AuthService(IAuthRepository& repo, IPasswordHasher& hasher, IClock& clock)
+    : repo_(repo), hasher_(hasher), clock_(clock)
+{
+}
+
+LoginResult AuthService::login(std::string_view raw_username, std::string_view password,
+                               std::optional<std::string> source_info)
+{
+    const std::string username = trimCopy(raw_username);
+
+    // InvalidInput (no LoginHistory written)
+    const bool is_valid = !(username.empty() || username.size() > kMaxUsernameLength ||
+                            password.empty() || password.size() > kMaxPasswordLength);
+    if (!is_valid) {
+        return LoginResult{
+            .success = false,
+            .error_code = AuthErrorCode::InvalidInput,
+            .message = "Username and password are required and must be within length limits.",
+        };
+    }
+
+    const TimePoint now = clock_.now();
+
+    // Account lookup
+    auto account_opt = repo_.findAccountByUsername(username);
+    if (!account_opt.has_value()) {
+        (void)hasher_.verify(password, kDummyBcryptHash);
+        recordLoginAttempt(std::nullopt, username, now,
+                           LoginHistoryResult::FailedInvalidCredentials, source_info);
+        return LoginResult{
+            .success = false,
+            .error_code = AuthErrorCode::InvalidCredentials,
+            .message = "Invalid username or password.",
+        };
+    }
+
+    Account account = *account_opt;
+
+    // AccountDisabled
+    if (account.status == AccountStatus::Disabled) {
+        recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedAccountDisabled,
+                           source_info);
+        return LoginResult{
+            .success = false,
+            .error_code = AuthErrorCode::AccountDisabled,
+            .message = "Account is disabled. Please contact the administration.",
+        };
+    }
+
+    // AccountLocked
+    if (account.status == AccountStatus::Locked) {
+        if (account.locked_until.has_value() && now < *account.locked_until) {
+            recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedAccountLocked,
+                               source_info);
+            return LoginResult{
+                .success = false,
+                .error_code = AuthErrorCode::AccountLocked,
+                .message = "Account is locked. Please try again after " +
+                           formatTimePoint(*account.locked_until) + ".",
+                .locked_until = account.locked_until,
+            };
+        }
+
+        // Lazy unlock: lock expired
+        account.status = AccountStatus::Active;
+        account.failed_attempt_count = 0;
+        account.first_failed_attempt_at = std::nullopt;
+        account.locked_until = std::nullopt;
+    }
+
+    // Password check
+    if (hasher_.verify(password, account.password_hash)) {
+        account.failed_attempt_count = 0;
+        account.first_failed_attempt_at = std::nullopt;
+        account.locked_until = std::nullopt;
+        account.updated_at = now;
+
+        if (!repo_.updateAccount(account)) {
+            return LoginResult{
+                .success = false,
+                .error_code = AuthErrorCode::Conflict,
+                .message = "Concurrent login update detected. Please try again.",
+            };
+        }
+
+        const Session session = repo_.createSession(account.id, now);
+        recordLoginAttempt(account.id, username, now, LoginHistoryResult::Success, source_info);
+
+        return LoginResult{
+            .success = true,
+            .error_code = AuthErrorCode::None,
+            .message = "Login successful.",
+            .session_id = session.id,
+            .account_id = account.id,
+            .username = account.username,
+            .role = account.role,
+        };
+    }
+
+    // Wrong password: 15-minute sliding window lockout
+    const bool start_new_window = account.failed_attempt_count == 0 ||
+                                  !account.first_failed_attempt_at.has_value() ||
+                                  (now - *account.first_failed_attempt_at) > kFailureWindow;
+    if (start_new_window) {
+        account.failed_attempt_count = 1;
+        account.first_failed_attempt_at = now;
+    }
+    else {
+        account.failed_attempt_count = static_cast<std::int16_t>(account.failed_attempt_count + 1);
+        if (account.failed_attempt_count >= kMaxFailedAttempts) {
+            account.status = AccountStatus::Locked;
+            account.locked_until = now + kLockoutDuration;
+        }
+    }
+    account.updated_at = now;
+
+    if (!repo_.updateAccount(account)) {
+        return LoginResult{
+            .success = false,
+            .error_code = AuthErrorCode::Conflict,
+            .message = "Concurrent login update detected. Please try again.",
+        };
+    }
+
+    recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedInvalidCredentials,
+                       source_info);
+
+    if (account.status == AccountStatus::Locked) {
+        return LoginResult{
+            .success = false,
+            .error_code = AuthErrorCode::AccountLocked,
+            .message = "Account is locked for 15 minutes. Please try again after " +
+                       formatTimePoint(*account.locked_until) + ".",
+            .locked_until = account.locked_until,
+        };
+    }
+
+    return LoginResult{
+        .success = false,
+        .error_code = AuthErrorCode::InvalidCredentials,
+        .message = "Invalid username or password.",
+    };
+}
+
+Result AuthService::logout(std::string_view session_id)
+{
+    const std::string token = trimCopy(session_id);
+    if (token.empty()) {
+        return Result::fail("Invalid session token.");
+    }
+
+    auto session_opt = repo_.findSessionById(token);
+    if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
+        return Result::fail("Session is invalid or already ended.");
+    }
+
+    Session session = *session_opt;
+    session.status = SessionStatus::LoggedOut;
+    session.ended_at = clock_.now();
+
+    if (!repo_.updateSession(session)) {
+        return Result::fail("Failed to end session.");
+    }
+    return Result::ok("Logged out successfully.");
+}
+
+Result AuthService::authorizeAction(std::string_view session_token, Permission required_permission,
+                                    TimePoint now)
+{
+    const std::string token = trimCopy(session_token);
+    if (token.empty()) {
+        return Result::fail("Authentication required.");
+    }
+
+    auto session_opt = repo_.findSessionById(token);
+    if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
+        return Result::fail("Session is invalid or inactive.");
+    }
+
+    Session session = *session_opt;
+    if ((now - session.last_activity_at) > kSessionIdleTimeout) {
+        session.status = SessionStatus::Expired;
+        session.ended_at = now;
+        (void)repo_.updateSession(session);
+        return Result::fail("Session expired due to inactivity. Please log in again.");
+    }
+
+    auto account_opt = repo_.findAccountById(session.account_id);
+    if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
+        return Result::fail("Account is no longer active.");
+    }
+
+    session.last_activity_at = now;
+    (void)repo_.updateSession(session);
+
+    if (!hasPermission(account_opt->role, required_permission)) {
+        return Result::fail("Permission denied.");
+    }
+
+    return Result::ok();
+}
+
+std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_token) const
+{
+    const std::string token = trimCopy(session_token);
+    if (token.empty()) {
+        return std::nullopt;
+    }
+
+    auto session_opt = repo_.findSessionById(token);
+    if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
+        return std::nullopt;
+    }
+
+    if ((clock_.now() - session_opt->last_activity_at) > kSessionIdleTimeout) {
+        return std::nullopt;
+    }
+
+    auto account_opt = repo_.findAccountById(session_opt->account_id);
+    if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
+        return std::nullopt;
+    }
+
+    return SessionInfo{account_opt->username, account_opt->role};
+}
+
+void AuthService::recordLoginAttempt(std::optional<std::int64_t> account_id,
+                                     std::string_view attempted_username, TimePoint occurred_at,
+                                     LoginHistoryResult result,
+                                     const std::optional<std::string>& source_info)
+{
+    LoginHistoryEntry entry{
+        .id = 0,
+        .account_id = account_id,
+        .attempted_username = std::string(attempted_username),
+        .occurred_at = occurred_at,
+        .result = result,
+        .source_info = source_info,
+    };
+    repo_.appendLoginHistory(entry);
+}
+
+} // namespace it3180::auth
