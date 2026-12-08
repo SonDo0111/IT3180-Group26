@@ -8,12 +8,19 @@ const list = (d) => (Array.isArray(d) ? d : (d && (d.items || d.data || d.result
 const fd = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
 const ft = (s) => (s ? fd(s) + ' ' + String(s).slice(11, 16) : '');
 const num = (v) => (v == null || v === '' ? '' : Number(v).toLocaleString('vi-VN'));
+const norm = (s) =>
+    String(s ?? '')
+        .normalize('NFD')
+        .replace(/[̀-ͯ]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .toLowerCase();
 
 const role = sessionStorage.getItem('role');
 const canEdit = role !== 'THU_QUY';
 const app = $('#app');
 
-const GEN = { MALE: 'Nam', FEMALE: 'Nữ', OTHER: 'Khác' };
+const GEN = { Nam: 'Nam', Nữ: 'Nữ', Khác: 'Khác' };
 const EV = {
     TEMP_RESIDENCE: 'Tạm trú',
     TEMP_ABSENCE: 'Tạm vắng',
@@ -23,23 +30,28 @@ const EV = {
 const TEMP = ['TEMP_RESIDENCE', 'TEMP_ABSENCE'];
 
 const HF = [
-    { n: 'code', l: 'Mã hộ', r: 1 },
+    {
+        n: 'apartment_code',
+        l: 'Số căn hộ (VD: 1205)',
+        r: 1,
+        p: '(0[6-9]|[12][0-9]|30)(0[1-9]|[1-9][0-9])',
+        h: '4 chữ số: 2 số tầng (06-30) và 2 số thứ tự'
+    },
     { n: 'head_name', l: 'Chủ hộ', r: 1 },
-    { n: 'address', l: 'Căn hộ / Địa chỉ', r: 1 },
-    { n: 'area_m2', l: 'Diện tích (m²)', t: 'number', r: 1, step: '0.01', min: '0' },
-    { n: 'phone', l: 'Số điện thoại', t: 'tel' }
+    { n: 'area_m2', l: 'Diện tích (m²)', t: 'number', r: 1, step: '0.01', min: '0.01' },
+    { n: 'phone_number', l: 'Số điện thoại', t: 'tel', r: 1 },
+    { n: 'move_in_date', l: 'Ngày bắt đầu cư trú', t: 'date', r: 1 }
 ];
 const RF = [
     { n: 'full_name', l: 'Họ và tên', r: 1 },
-    { n: 'dob', l: 'Ngày sinh', t: 'date', r: 1 },
+    { n: 'birth_date', l: 'Ngày sinh', t: 'date', r: 1 },
     { n: 'gender', l: 'Giới tính', t: 'select', o: GEN, r: 1 },
-    { n: 'id_number', l: 'CCCD / CMND' },
-    { n: 'relationship', l: 'Quan hệ với chủ hộ', r: 1 },
-    { n: 'phone', l: 'Số điện thoại', t: 'tel' }
+    { n: 'relation_to_head', l: 'Quan hệ với chủ hộ (VD: Chủ hộ, Vợ, Con)', r: 1 },
+    { n: 'cccd', l: 'CCCD (12 số, bắt buộc từ 14 tuổi)', p: '[0-9]{12}', h: 'Đúng 12 chữ số' }
 ];
 const BF = [
     { n: 'full_name', l: 'Họ và tên', r: 1 },
-    { n: 'dob', l: 'Ngày sinh', t: 'date', r: 1 },
+    { n: 'birth_date', l: 'Ngày sinh', t: 'date', r: 1 },
     { n: 'gender', l: 'Giới tính', t: 'select', o: GEN, r: 1 }
 ];
 const EF = [
@@ -73,7 +85,7 @@ function form(fs, v = {}, ro = []) {
             } else if (f.t === 'textarea') {
                 i = `<textarea ${a} rows="3">${esc(val)}</textarea>`;
             } else {
-                i = `<input type="${f.t || 'text'}" ${a} value="${esc(String(val).slice(0, f.t === 'date' ? 10 : 999))}"${f.step ? ` step="${f.step}"` : ''}${f.min ? ` min="${f.min}"` : ''}>`;
+                i = `<input type="${f.t || 'text'}" ${a} value="${esc(String(val).slice(0, f.t === 'date' ? 10 : 999))}"${f.step ? ` step="${f.step}"` : ''}${f.min ? ` min="${f.min}"` : ''}${f.p ? ` pattern="${f.p}" title="${f.h || ''}"` : ''}>`;
             }
             return `<label class="fld${f.t === 'textarea' ? ' full' : ''}" id="row_${f.n}"><span>${f.l}${f.r ? ' *' : ''}</span>${i}</label>`;
         })
@@ -115,18 +127,23 @@ async function vList() {
     const q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
     app.innerHTML =
         head('Danh sách hộ khẩu', canEdit ? '<a class="btn" href="#/new">+ Thêm hộ</a>' : '') +
-        `<form id="sf" class="bar"><input id="q" placeholder="Tìm theo mã hộ, chủ hộ, địa chỉ" value="${esc(q)}"><button class="btn" type="submit">Tìm</button></form><div id="tb" class="card"><p class="empty">Đang tải...</p></div>`;
+        `<form id="sf" class="bar"><input id="q" placeholder="Tìm theo số căn hộ, chủ hộ, số điện thoại" value="${esc(q)}"><button class="btn" type="submit">Tìm</button></form><div id="tb" class="card"><p class="empty">Đang tải...</p></div>`;
     $('#sf').onsubmit = (e) => {
         e.preventDefault();
         const v = $('#q').value.trim();
         location.hash = '#/' + (v ? '?q=' + encodeURIComponent(v) : '');
     };
-    const d = list(await api.households({ q }));
+    const nq = norm(q);
+    const d = list(await api.households({ q })).filter(
+        (h) =>
+            !nq ||
+            norm([h.apartment_code, h.head_name, h.phone_number].join(' ')).includes(nq)
+    );
     $('#tb').innerHTML = d.length
-        ? `<table><thead><tr><th>Mã hộ</th><th>Chủ hộ</th><th>Căn hộ / Địa chỉ</th><th class="r">Diện tích (m²)</th><th>SĐT</th></tr></thead><tbody>${d
+        ? `<table><thead><tr><th>Số căn hộ</th><th>Chủ hộ</th><th>Tầng</th><th class="r">Diện tích (m²)</th><th>SĐT</th><th>Bắt đầu cư trú</th></tr></thead><tbody>${d
               .map(
                   (h) =>
-                      `<tr><td><a href="${hh(h.code)}">${esc(h.code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.address)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone)}</td></tr>`
+                      `<tr><td><a href="${hh(h.apartment_code)}">${esc(h.apartment_code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.floor)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone_number)}</td><td>${fd(h.move_in_date)}</td></tr>`
               )
               .join('')}</tbody></table>`
         : '<p class="empty">Không có hộ khẩu nào</p>';
@@ -138,9 +155,10 @@ function vNew() {
         `<form id="fm" class="card grid">${form(HF)}${actions('#/')}</form>`;
     bind($('#fm'), async () => {
         const b = collect($('#fm'), HF);
+        b.floor = Number(b.apartment_code.slice(0, 2));
         await api.createHousehold(b);
         toast('Đã tạo hộ khẩu');
-        location.hash = hh(b.code);
+        location.hash = hh(b.apartment_code);
     });
 }
 
@@ -158,18 +176,18 @@ async function vDetail(c) {
         res = `<div class="top"><h3>Nhân khẩu</h3><div class="acts"><a class="btn sm" href="${hh(c)}/r/new">+ Thêm nhân khẩu</a><a class="btn sm ghost" href="${hh(c)}/birth">+ Khai sinh</a></div></div>`;
         res += rl
             ? rl.length
-                ? `<table><thead><tr><th>Họ tên</th><th>Ngày sinh</th><th>Giới tính</th><th>Quan hệ</th><th>CCCD</th><th>Trạng thái</th><th></th></tr></thead><tbody>${rl
+                ? `<table><thead><tr><th>Họ tên</th><th>Ngày sinh</th><th>Giới tính</th><th>Quan hệ</th><th>CCCD</th><th></th></tr></thead><tbody>${rl
                       .map(
                           (r) =>
-                              `<tr><td>${esc(r.full_name)}</td><td>${fd(r.dob)}</td><td>${esc(GEN[r.gender] || r.gender)}</td><td>${esc(r.relationship)}</td><td>${esc(r.id_number)}</td><td>${esc(r.status)}</td><td class="r"><a href="${hh(c)}/r/${encodeURIComponent(r.id)}/edit">Sửa</a> · <a href="${hh(c)}/r/${encodeURIComponent(r.id)}/events">Sự kiện</a></td></tr>`
+                              `<tr><td>${esc(r.full_name)}</td><td>${fd(r.birth_date)}</td><td>${esc(GEN[r.gender] || r.gender)}</td><td>${esc(r.relation_to_head)}</td><td>${esc(r.cccd)}</td><td class="r"><a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/edit">Sửa</a> · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Sự kiện</a></td></tr>`
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có nhân khẩu</p>'
             : '<p class="empty err">Không tải được danh sách nhân khẩu</p>';
     }
     app.innerHTML =
-        head('Hộ ' + h.code, '<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
-        `<div class="card"><dl><dt>Mã hộ</dt><dd>${esc(h.code)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Căn hộ / Địa chỉ</dt><dd>${esc(h.address)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone) || '—'}</dd></dl></div>` +
+        head('Hộ ' + h.apartment_code,'<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
+        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd></dl></div>` +
         (canEdit ? `<div class="card">${res}</div>` : '');
 }
 
@@ -177,10 +195,10 @@ async function vEdit(c) {
     const h = await api.household(c);
     app.innerHTML =
         head('Sửa hộ ' + c) +
-        `<form id="fm" class="card grid">${form(HF, h, ['code'])}${actions(hh(c))}</form>`;
+        `<form id="fm" class="card grid">${form(HF, h, ['apartment_code'])}${actions(hh(c))}</form>`;
     bind($('#fm'), async () => {
         const b = collect($('#fm'), HF);
-        delete b.code;
+        b.floor = Number(b.apartment_code.slice(0, 2));
         await api.updateHousehold(c, b);
         toast('Đã cập nhật hộ khẩu');
         location.hash = hh(c);
@@ -193,10 +211,10 @@ async function vHist(c) {
         head('Lịch sử hộ ' + c, `<a class="btn ghost" href="${hh(c)}">← Quay lại</a>`) +
         `<div class="card">${
             d.length
-                ? `<table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Trường</th><th>Giá trị cũ</th><th>Giá trị mới</th></tr></thead><tbody>${d
+                ? `<table><thead><tr><th>Thời gian</th><th>Người thực hiện</th><th>Nội dung thay đổi</th><th class="r">Diện tích cũ</th><th class="r">Diện tích mới</th></tr></thead><tbody>${d
                       .map(
                           (e) =>
-                              `<tr><td>${ft(e.changed_at)}</td><td>${esc(e.changed_by)}</td><td>${esc(e.field)}</td><td>${esc(e.old_value)}</td><td>${esc(e.new_value)}</td></tr>`
+                              `<tr><td>${ft(e.changed_at)}</td><td>${esc(e.changed_by)}</td><td>${esc(e.summary)}</td><td class="r">${num(e.old_area_m2)}</td><td class="r">${num(e.new_area_m2)}</td></tr>`
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có thay đổi nào</p>'
@@ -226,7 +244,7 @@ function vBirth(c) {
 }
 
 async function findRes(c, id) {
-    const r = list(await api.residents(c)).find((x) => String(x.id) === String(id));
+    const r = list(await api.residents(c)).find((x) => String(x.resident_id) === String(id));
     if (!r) throw new ApiErr(404, 'Không tìm thấy nhân khẩu');
     return r;
 }
