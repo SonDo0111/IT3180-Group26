@@ -2,6 +2,7 @@
 #include "modules/auth/domain/auth_models.hpp"
 #include "modules/auth/domain/auth_ports.hpp"
 #include "modules/auth/domain/auth_repositories.hpp"
+#include "modules/auth/infra/bcrypt_password_hasher.hpp"
 #include "modules/auth/service/auth_service.hpp"
 
 #include <cassert>
@@ -9,6 +10,7 @@
 #include <cstdint>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -470,6 +472,109 @@ void testOptimisticLockConflict()
     std::cout << "[PASS] testOptimisticLockConflict\n";
 }
 
+// ============================================================================
+// 5. Infrastructure Unit Tests — BcryptPasswordHasher (US-01 AC #6)
+// ============================================================================
+
+void testBcryptPasswordHasher()
+{
+    // 1. Verify against real $2b$10$ hashes from db/seed/001_seed_accounts.sql
+    BcryptPasswordHasher default_hasher{10};
+    constexpr std::string_view kAdminSeedHash =
+        "$2b$10$C0D7gk4H0eaNZXm8vBb35OKx7pNV/9NbtDcBjsus7fEcGyaeIu0Aq";
+    constexpr std::string_view kThuQuySeedHash =
+        "$2b$10$GznMC36qB7tiO1lfTq.Xr.Ehm3Nvbq277JEprgindLn5AANCgb6Qu";
+    constexpr std::string_view kCommonSeedHash =
+        "$2b$10$2baUveKB1NMeCiTDbvrByegG2AAayLwQ3XCL84rzjcZwK9iEIujei";
+
+    assert(default_hasher.verify("Admin@123", kAdminSeedHash));
+    assert(!default_hasher.verify("admin@123", kAdminSeedHash));
+    assert(default_hasher.verify("Thuquy@123", kThuQuySeedHash));
+    assert(default_hasher.verify("Password@123", kCommonSeedHash));
+
+    // 2. Round-trip hash() + verify() with unique random salts (cost = 4 for fast tests)
+    const BcryptPasswordHasher fast_hasher{4};
+    const std::string h1 = fast_hasher.hash("MyPass@123");
+    const std::string h2 = fast_hasher.hash("MyPass@123");
+    assert(h1.size() == 60);
+    assert(h1.starts_with("$2b$04$"));
+    assert(h1 != h2);
+    assert(fast_hasher.verify("MyPass@123", h1));
+    assert(fast_hasher.verify("MyPass@123", h2));
+    assert(!fast_hasher.verify("WrongPass", h1));
+
+    // 3. Reject non-bcrypt prefixes (e.g. MD5 $1$, SHA-512 $6$, plain text) and NUL bytes
+    assert(!fast_hasher.verify("MyPass@123", "$1$saltsalt$abcdefghijklmnopqrstuv"));
+    assert(!fast_hasher.verify("MyPass@123", "$6$saltsalt$abcdefghijklmnopqrstuv"));
+    assert(!fast_hasher.verify("MyPass@123", "MyPass@123"));
+    assert(!fast_hasher.verify("", h1));
+    assert(!fast_hasher.verify(std::string(73, 'x'), h1));
+
+    const std::string_view embedded_nul_pw{"abc\0def", 7};
+    const std::string_view embedded_nul_hash{"$2b$04$abc\0def", 14};
+    assert(!fast_hasher.verify(embedded_nul_pw, h1));
+    assert(!fast_hasher.verify("MyPass@123", embedded_nul_hash));
+
+    // 4. Exact 72-byte boundary succeeds, 73-byte throws std::invalid_argument in hash()
+    const std::string max_len_pw(72, 'Z');
+    const std::string max_len_hash = fast_hasher.hash(max_len_pw);
+    assert(fast_hasher.verify(max_len_pw, max_len_hash));
+
+    bool threw_cost_low = false;
+    try {
+        (void)BcryptPasswordHasher{3};
+    }
+    catch (const std::invalid_argument&) {
+        threw_cost_low = true;
+    }
+    assert(threw_cost_low);
+
+    bool threw_cost_high = false;
+    try {
+        (void)BcryptPasswordHasher{32};
+    }
+    catch (const std::invalid_argument&) {
+        threw_cost_high = true;
+    }
+    assert(threw_cost_high);
+
+    const std::string over_max_pw(73, 'a');
+    for (std::string_view bad_pw :
+         {std::string_view{}, embedded_nul_pw, std::string_view{over_max_pw}}) {
+        bool threw_bad_pw = false;
+        try {
+            (void)fast_hasher.hash(bad_pw);
+        }
+        catch (const std::invalid_argument&) {
+            threw_bad_pw = true;
+        }
+        assert(threw_bad_pw);
+    }
+
+    // 5. End-to-end AuthService + real BcryptPasswordHasher integration
+    FakeAuthRepository repo;
+    const TimePoint now{std::chrono::hours{24 * 365 * 56}};
+    repo.insertAccount(Account{
+        .id = 1,
+        .username = "admin",
+        .password_hash = std::string{kAdminSeedHash},
+        .role = Role::BQT,
+        .status = AccountStatus::Active,
+        .version = 1,
+        .created_at = now,
+        .updated_at = now,
+    });
+    AuthService real_hash_service{repo, default_hasher};
+    const LoginResult ok_login = real_hash_service.login("admin", "Admin@123", "127.0.0.1", now);
+    assert(ok_login.success);
+    const LoginResult ghost_login =
+        real_hash_service.login("unknown_user", "Admin@123", "127.0.0.1", now);
+    assert(!ghost_login.success);
+    assert(ghost_login.error_code == AuthErrorCode::InvalidCredentials);
+
+    std::cout << "[PASS] testBcryptPasswordHasher\n";
+}
+
 } // namespace
 
 int main()
@@ -484,7 +589,8 @@ int main()
     testLogoutAndSessionIdleTimeout();
     testRbacAuthorizeAction();
     testOptimisticLockConflict();
+    testBcryptPasswordHasher();
 
-    std::cout << "=== ALL 9 US-01 AUTH UNIT TESTS PASSED ===\n";
+    std::cout << "=== ALL 10 US-01 AUTH UNIT TESTS PASSED ===\n";
     return 0;
 }

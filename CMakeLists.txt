@@ -11,6 +11,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(apartment_core
     src/core/types.cpp
+    src/modules/auth/infra/bcrypt_password_hasher.cpp
     src/modules/auth/service/auth_service.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
@@ -20,6 +21,7 @@ add_library(apartment_core
 target_include_directories(apartment_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+target_link_libraries(apartment_core PRIVATE crypt)
 
 add_executable(apartment_management
     src/app/main.cpp
