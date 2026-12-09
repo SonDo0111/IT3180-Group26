@@ -183,30 +183,4 @@ InMemoryHouseholdRepository::findResidentsByApartment(std::string_view apartment
     return it->second.residents;
 }
 
-std::uint64_t InMemoryHouseholdRepository::addTemporaryResidency(TemporaryResidencyRecord record)
-{
-    record.record_id = next_temp_record_id_++;
-    std::uint64_t assigned_id = record.record_id;
-    temp_residency_records_.push_back(std::move(record));
-    return assigned_id;
-}
-
-std::vector<TemporaryResidencyRecord>
-InMemoryHouseholdRepository::findTemporaryResidenciesByResident(std::uint64_t resident_id) const
-{
-    std::vector<TemporaryResidencyRecord> result;
-    for (const TemporaryResidencyRecord& rec : temp_residency_records_) {
-        if (rec.resident_id == resident_id) {
-            result.push_back(rec);
-        }
-    }
-    return result;
-}
-
-std::vector<TemporaryResidencyRecord>
-InMemoryHouseholdRepository::findAllTemporaryResidencies() const
-{
-    return temp_residency_records_;
-}
-
 } // namespace it3180
