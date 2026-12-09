@@ -72,6 +72,7 @@ struct YmdDate {
 };
 
 std::string trimCopy(std::string_view input);
+std::string normalizeVietnameseFold(std::string_view input);
 bool isAllDigits(std::string_view input);
 std::optional<double> parseDoubleStrict(std::string_view input);
 std::optional<YmdDate> parseIsoDate(std::string_view iso_date);
