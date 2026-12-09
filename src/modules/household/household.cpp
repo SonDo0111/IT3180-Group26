@@ -396,6 +396,99 @@ Result HouseholdService::removeResident(std::string_view session_token, std::uin
     return Result::ok("Xoa nhan khau thanh cong.");
 }
 
+Result HouseholdService::recordTemporaryResidency(std::string_view session_token,
+                                                  std::uint64_t resident_id,
+                                                  const TemporaryResidencyInput& input,
+                                                  const YmdDate& current_date, TimePoint now)
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    auto resident_opt = repository_.findResidentById(resident_id);
+    if (!resident_opt.has_value()) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+
+    std::string start_str = trimCopy(input.start_date);
+    std::string end_str = trimCopy(input.end_date);
+    std::string reason = trimCopy(input.reason);
+    std::string perm_addr = trimCopy(input.permanent_address);
+    std::string dest_addr = trimCopy(input.destination_address);
+
+    if (start_str.empty() || end_str.empty() || reason.empty()) {
+        return Result::fail("Vui long nhap day du thoi gian bat dau, ket thuc va ly do.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    auto start_date = parseIsoDate(start_str);
+    auto end_date = parseIsoDate(end_str);
+    if (!start_date.has_value() || !end_date.has_value()) {
+        return Result::fail("Dinh dang thoi gian tam tru / tam vang khong hop le (YYYY-MM-DD).",
+                            ErrorCode::kInvalidInput);
+    }
+
+    // US-05 Scenario 2: End date earlier than start date fails
+    if (end_date.value() < start_date.value()) {
+        return Result::fail("Thoi gian ket thuc khong duoc som hon thoi gian bat dau.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    // US-05 Scenario 4: TemporaryStay requires permanent_address; TemporaryAbsence requires
+    // destination_address
+    if (input.type == TemporaryResidencyType::kTemporaryStay && perm_addr.empty()) {
+        return Result::fail("Bien dong Tam tru bat buoc phai nhap dia chi thuong tru.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (input.type == TemporaryResidencyType::kTemporaryAbsence && dest_addr.empty()) {
+        return Result::fail("Bien dong Tam vang bat buoc phai nhap noi den.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    // US-05 Scenario 5: Check overlapping period for the same movement type
+    auto existing_records = repository_.findTemporaryResidenciesByResident(resident_id);
+    for (const TemporaryResidencyRecord& existing : existing_records) {
+        if (existing.type != input.type) {
+            continue;
+        }
+        auto ex_start = parseIsoDate(existing.start_date);
+        auto ex_end = parseIsoDate(existing.end_date);
+        if (ex_start.has_value() && ex_end.has_value()) {
+            bool no_overlap =
+                (end_date.value() < ex_start.value()) || (start_date.value() > ex_end.value());
+            if (!no_overlap) {
+                return Result::fail(
+                    "Canh bao trung: Nhan khau da co bien dong cung loai trong khoang thoi gian "
+                    "chong lan.",
+                    ErrorCode::kConflict);
+            }
+        }
+    }
+
+    std::string actor = "system";
+    auto sess = auth_service_.getSessionInfo(session_token);
+    if (sess.has_value()) {
+        actor = sess->username;
+    }
+
+    TemporaryResidencyRecord rec{};
+    rec.resident_id = resident_id;
+    rec.apartment_code = resident_opt->apartment_code;
+    rec.type = input.type;
+    rec.start_date = start_str;
+    rec.end_date = end_str;
+    rec.reason = reason;
+    rec.permanent_address = perm_addr;
+    rec.destination_address = dest_addr;
+    rec.status = (end_date.value() < current_date) ? TemporaryResidencyStatus::kEnded
+                                                   : TemporaryResidencyStatus::kActive;
+    rec.recorded_by = actor;
+
+    repository_.addTemporaryResidency(std::move(rec));
+    return Result::ok("Ghi nhan bien dong tam tru / tam vang thanh cong.");
+}
+
 Result HouseholdService::getHouseholdDetailsAuthorized(std::string_view session_token,
                                                        std::string_view apartment_code,
                                                        std::optional<Household>& out_household,
@@ -487,6 +580,58 @@ std::vector<FeeNoticeSnapshot>
 HouseholdService::getFeeNotices(std::string_view apartment_code) const
 {
     return repository_.findFeeNoticesByApartment(trimCopy(apartment_code));
+}
+
+Result HouseholdService::getTemporaryResidencyHistoryAuthorized(
+    std::string_view session_token, std::uint64_t resident_id,
+    std::vector<TemporaryResidencyRecord>& out_records, const YmdDate& current_date,
+    TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    if (!repository_.findResidentById(resident_id).has_value()) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+
+    out_records = getTemporaryResidencyHistory(resident_id, current_date);
+    return Result::ok();
+}
+
+std::vector<TemporaryResidencyRecord>
+HouseholdService::getTemporaryResidencyHistory(std::uint64_t resident_id,
+                                               const YmdDate& current_date) const
+{
+    auto records = repository_.findTemporaryResidenciesByResident(resident_id);
+    for (TemporaryResidencyRecord& rec : records) {
+        auto end_dt = parseIsoDate(rec.end_date);
+        // US-05 Scenario 6: Automatically mark as Ended if end_date has passed
+        if (end_dt.has_value() && end_dt.value() < current_date) {
+            rec.status = TemporaryResidencyStatus::kEnded;
+        }
+        else {
+            rec.status = TemporaryResidencyStatus::kActive;
+        }
+    }
+    return records;
+}
+
+std::vector<TemporaryResidencyRecord>
+HouseholdService::listTemporaryResidencies(const YmdDate& current_date) const
+{
+    auto records = repository_.findAllTemporaryResidencies();
+    for (TemporaryResidencyRecord& rec : records) {
+        auto end_dt = parseIsoDate(rec.end_date);
+        if (end_dt.has_value() && end_dt.value() < current_date) {
+            rec.status = TemporaryResidencyStatus::kEnded;
+        }
+        else {
+            rec.status = TemporaryResidencyStatus::kActive;
+        }
+    }
+    return records;
 }
 
 } // namespace it3180
