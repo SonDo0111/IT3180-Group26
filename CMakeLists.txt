@@ -37,6 +37,13 @@ target_link_libraries(unit_tests PRIVATE apartment_core)
 
 add_test(NAME US03_US04_Household_UnitTests COMMAND unit_tests)
 
+add_executable(us05_unit_tests
+    tests/unit/test_us05_temporary_residency.cpp
+)
+target_link_libraries(us05_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US05_TemporaryResidency_UnitTests COMMAND us05_unit_tests)
+
 add_executable(us11_unit_tests
     tests/unit/test_us11_household_lookup.cpp
 )

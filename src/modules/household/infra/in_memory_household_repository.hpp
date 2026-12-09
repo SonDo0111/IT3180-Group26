@@ -35,14 +35,21 @@ public:
     std::optional<Resident> findResidentById(std::uint64_t resident_id) const override;
     std::vector<Resident> findResidentsByApartment(std::string_view apartment_code) const override;
 
+    std::uint64_t addTemporaryResidency(TemporaryResidencyRecord record) override;
+    std::vector<TemporaryResidencyRecord>
+    findTemporaryResidenciesByResident(std::uint64_t resident_id) const override;
+    std::vector<TemporaryResidencyRecord> findAllTemporaryResidencies() const override;
+
 private:
     std::unordered_map<std::string, Household> households_{};
     std::vector<std::string> insertion_order_{};
     std::vector<HouseholdChangeLog> change_logs_{};
     std::vector<FeeNoticeSnapshot> fee_notices_{};
+    std::vector<TemporaryResidencyRecord> temp_residency_records_{};
     std::unordered_map<std::string, std::uint64_t> cccd_index_{};
     std::uint64_t next_resident_id_{1};
     std::uint64_t next_notice_id_{1};
+    std::uint64_t next_temp_record_id_{1};
 };
 
 } // namespace it3180
