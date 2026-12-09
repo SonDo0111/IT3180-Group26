@@ -108,34 +108,4 @@ HouseholdController::handleUpdateResident(std::string_view session_token, std::u
     return ApiResponse<EmptyPayload>{200, true, res.message, EmptyPayload{}};
 }
 
-ApiResponse<EmptyPayload> HouseholdController::handleRecordTemporaryResidency(
-    std::string_view session_token, std::uint64_t resident_id, const TemporaryResidencyInput& input,
-    const YmdDate& current_date, TimePoint now)
-{
-    Result res =
-        service_.recordTemporaryResidency(session_token, resident_id, input, current_date, now);
-    if (!res.success) {
-        return ApiResponse<EmptyPayload>{errorCodeToHttpStatus(res.code), false, res.message,
-                                         std::nullopt};
-    }
-    return ApiResponse<EmptyPayload>{201, true, res.message, EmptyPayload{}};
-}
-
-ApiResponse<std::vector<TemporaryResidencyRecord>>
-HouseholdController::handleGetTemporaryResidencyHistory(std::string_view session_token,
-                                                        std::uint64_t resident_id,
-                                                        const YmdDate& current_date,
-                                                        TimePoint now) const
-{
-    std::vector<TemporaryResidencyRecord> records;
-    Result res = service_.getTemporaryResidencyHistoryAuthorized(session_token, resident_id,
-                                                                 records, current_date, now);
-    if (!res.success) {
-        return ApiResponse<std::vector<TemporaryResidencyRecord>>{
-            errorCodeToHttpStatus(res.code), false, res.message, std::nullopt};
-    }
-    return ApiResponse<std::vector<TemporaryResidencyRecord>>{200, true, res.message,
-                                                              std::move(records)};
-}
-
 } // namespace it3180
