@@ -102,6 +102,8 @@ if(IT3180_BUILD_SERVER)
         src/modules/payment/infra/pg_invoice_repository.cpp
         src/modules/report/api/financial_report_routes.cpp
         src/modules/report/infra/pg_financial_report_repository.cpp
+        src/modules/household/api/household_routes.cpp
+        src/modules/household/infra/pg_household_repository.cpp
     )
     target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow pqxx)
 

@@ -20,6 +20,8 @@ public:
     virtual bool updateHousehold(const Household& household) = 0;
     virtual std::optional<Household> findHouseholdByCode(std::string_view apartment_code) const = 0;
     virtual std::vector<Household> findAllHouseholds() const = 0;
+    virtual std::vector<Household> searchHouseholds(
+        std::string_view keyword, std::optional<HouseholdStatus> status) const;
 
     // Change history & immutable fee notice snapshots (US-03 AC #6, #7)
     virtual void appendChangeLog(const HouseholdChangeLog& log_entry) = 0;

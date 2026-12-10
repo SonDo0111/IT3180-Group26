@@ -8,26 +8,18 @@ const list = (d) => (Array.isArray(d) ? d : (d && (d.items || d.data || d.result
 const fd = (s) => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '');
 const ft = (s) => (s ? fd(s) + ' ' + String(s).slice(11, 16) : '');
 const num = (v) => (v == null || v === '' ? '' : Number(v).toLocaleString('vi-VN'));
-const norm = (s) =>
-    String(s ?? '')
-        .normalize('NFD')
-        .replace(/[̀-ͯ]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D')
-        .toLowerCase();
-
-const role = sessionStorage.getItem('role');
-const canEdit = role !== 'THU_QUY';
+let canEdit = false;
 const app = $('#app');
 
 const GEN = { Nam: 'Nam', Nữ: 'Nữ', Khác: 'Khác' };
 const EV = {
-    TEMP_RESIDENCE: 'Tạm trú',
-    TEMP_ABSENCE: 'Tạm vắng',
+    TEMPORARY_STAY: 'Tạm trú',
+    TEMPORARY_ABSENCE: 'Tạm vắng',
+    BIRTH: 'Khai sinh',
     MOVE_OUT: 'Chuyển đi',
     DEATH: 'Qua đời'
 };
-const TEMP = ['TEMP_RESIDENCE', 'TEMP_ABSENCE'];
+const TEMP = ['TEMPORARY_STAY', 'TEMPORARY_ABSENCE'];
 
 const HF = [
     {
@@ -52,13 +44,16 @@ const RF = [
 const BF = [
     { n: 'full_name', l: 'Họ và tên', r: 1 },
     { n: 'birth_date', l: 'Ngày sinh', t: 'date', r: 1 },
-    { n: 'gender', l: 'Giới tính', t: 'select', o: GEN, r: 1 }
+    { n: 'gender', l: 'Giới tính', t: 'select', o: GEN, r: 1 },
+    { n: 'relation_to_head', l: 'Quan hệ với chủ hộ (VD: Con)', r: 1 }
 ];
 const EF = [
-    { n: 'type', l: 'Loại sự kiện', t: 'select', o: EV, r: 1 },
+    { n: 'type', l: 'Loại sự kiện', t: 'select', o: Object.fromEntries(Object.entries(EV).filter(([key]) => key !== 'BIRTH')), r: 1 },
     { n: 'start_date', l: 'Ngày hiệu lực / bắt đầu', t: 'date', r: 1 },
     { n: 'end_date', l: 'Ngày kết thúc', t: 'date' },
-    { n: 'note', l: 'Ghi chú', t: 'textarea' }
+    { n: 'reason', l: 'Lý do', t: 'textarea' },
+    { n: 'permanent_address', l: 'Địa chỉ thường trú' },
+    { n: 'destination_address', l: 'Nơi đến' }
 ];
 
 function toast(m, bad) {
@@ -124,21 +119,23 @@ const actions = (back) =>
 const hh = (c) => '#/h/' + encodeURIComponent(c);
 
 async function vList() {
-    const q = new URLSearchParams(location.hash.split('?')[1] || '').get('q') || '';
+    const params = new URLSearchParams(location.hash.split('?')[1] || '');
+    const q = params.get('q') || '';
+    const status = params.get('status') || '';
     app.innerHTML =
         head('Danh sách hộ khẩu', canEdit ? '<a class="btn" href="#/new">+ Thêm hộ</a>' : '') +
-        `<form id="sf" class="bar"><input id="q" placeholder="Tìm theo số căn hộ, chủ hộ, số điện thoại" value="${esc(q)}"><button class="btn" type="submit">Tìm</button></form><div id="tb" class="card"><p class="empty">Đang tải...</p></div>`;
+        `<form id="sf" class="bar"><input id="q" aria-label="Tìm theo số căn hộ hoặc chủ hộ" placeholder="Tìm theo số căn hộ hoặc chủ hộ" value="${esc(q)}"><select id="status" aria-label="Trạng thái cư trú"><option value="">Tất cả trạng thái</option><option value="ACTIVE">Đang cư trú</option><option value="MOVED_OUT">Ngừng cư trú</option></select><button class="btn" type="submit">Tìm</button></form><div id="tb" class="card"><p class="empty">Đang tải...</p></div>`;
+    $('#status').value = status;
     $('#sf').onsubmit = (e) => {
         e.preventDefault();
-        const v = $('#q').value.trim();
-        location.hash = '#/' + (v ? '?q=' + encodeURIComponent(v) : '');
+        const next = new URLSearchParams();
+        if ($('#q').value.trim()) next.set('q', $('#q').value.trim());
+        if ($('#status').value) next.set('status', $('#status').value);
+        location.hash = '#/' + (next.size ? '?' + next.toString() : '');
     };
-    const nq = norm(q);
-    const d = list(await api.households({ q })).filter(
-        (h) =>
-            !nq ||
-            norm([h.apartment_code, h.head_name, h.phone_number].join(' ')).includes(nq)
-    );
+    let d;
+    try { d = list(await api.households({ q, status })); }
+    catch (error) { if (error.status !== 404) throw error; d = []; }
     $('#tb').innerHTML = d.length
         ? `<table><thead><tr><th>Số căn hộ</th><th>Chủ hộ</th><th>Tầng</th><th class="r">Diện tích (m²)</th><th>SĐT</th><th>Bắt đầu cư trú</th></tr></thead><tbody>${d
               .map(
@@ -163,11 +160,13 @@ function vNew() {
 }
 
 async function vDetail(c) {
-    const [h, rs] = await Promise.all([
+    const [h, rs, payments] = await Promise.all([
         api.household(c),
-        canEdit ? api.residents(c).catch(() => null) : Promise.resolve(null)
+        canEdit ? api.residents(c, true) : Promise.resolve(null),
+        api.payments(c)
     ]);
-    const rl = rs ? list(rs) : null;
+    const rl = rs ? list(rs).filter(r => r.status === 'RESIDING') : null;
+    const archived = rs ? list(rs).filter(r => r.status !== 'RESIDING') : [];
     const acts = canEdit
         ? `<a class="btn" href="${hh(c)}/edit">Sửa</a><a class="btn ghost" href="${hh(c)}/history">Lịch sử</a>`
         : '';
@@ -188,7 +187,11 @@ async function vDetail(c) {
     app.innerHTML =
         head('Hộ ' + h.apartment_code,'<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
         `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd></dl></div>` +
-        (canEdit ? `<div class="card">${res}</div>` : '');
+        (canEdit ? `<div class="card">${res}</div>` : '') +
+        (archived.length ? `<div class="card"><h3>Nhân khẩu đã chuyển đi hoặc qua đời</h3><ul>${archived.map(r =>
+            `<li>${esc(r.full_name)} (${r.status === 'DECEASED' ? 'Đã mất' : 'Đã chuyển đi'}) · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Lịch sử biến động</a></li>`).join('')}</ul></div>` : '') +
+        `<div class="card"><h3>Lịch sử đóng phí</h3>${payments.length ? `<table><thead><tr><th>Biên lai</th><th>Kỳ</th><th>Thực thu</th><th>Ngày</th><th>Người thu</th><th>Trạng thái</th></tr></thead><tbody>${payments.map(p =>
+            `<tr><td>#${esc(p.id)}</td><td>${esc(p.period)}</td><td>${num(p.amount_vnd)} đ</td><td>${ft(p.recorded_at)}</td><td>${esc(p.recorded_by)}</td><td>${p.status === 'VOIDED' ? 'Đã hủy' : 'Có hiệu lực'}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Chưa ghi nhận thanh toán</p>'}</div>`;
 }
 
 async function vEdit(c) {
@@ -244,7 +247,7 @@ function vBirth(c) {
 }
 
 async function findRes(c, id) {
-    const r = list(await api.residents(c)).find((x) => String(x.resident_id) === String(id));
+    const r = list(await api.residents(c, true)).find((x) => String(x.resident_id) === String(id));
     if (!r) throw new ApiErr(404, 'Không tìm thấy nhân khẩu');
     return r;
 }
@@ -262,27 +265,43 @@ async function vResEdit(c, id) {
 }
 
 async function vEvents(c, id) {
-    const [r, ev] = await Promise.all([findRes(c, id), api.events(id)]);
+    const [r, ev, residents] = await Promise.all([findRes(c, id), api.events(id), api.residents(c)]);
+    const headChoices = Object.fromEntries(residents.filter(x => String(x.resident_id) !== id)
+        .map(x => [String(x.resident_id), esc(x.full_name)]));
+    const fields = [...EF, { n: 'new_head_resident_id', l: 'Chủ hộ mới (khi chủ hộ chuyển đi hoặc mất)', t: 'select', o: headChoices }];
     const d = list(ev);
     app.innerHTML =
         head('Sự kiện — ' + r.full_name, `<a class="btn ghost" href="${hh(c)}">← Quay lại</a>`) +
         `<div class="card">${
             d.length
-                ? `<table><thead><tr><th>Loại</th><th>Bắt đầu</th><th>Kết thúc</th><th>Ghi chú</th><th>Ghi nhận lúc</th></tr></thead><tbody>${d
+                ? `<table><thead><tr><th>Loại</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th><th>Ghi chú</th><th>Người thực hiện</th></tr></thead><tbody>${d
                       .map(
                           (e) =>
-                              `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${esc(e.note)}</td><td>${ft(e.created_at)}</td></tr>`
+                              `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${e.status ? (e.status === 'ENDED' ? 'Đã kết thúc' : 'Còn hiệu lực') : '—'}</td><td>${esc(e.note || e.destination_address)}</td><td>${esc(e.recorded_by)}</td></tr>`
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có sự kiện nào</p>'
-        }</div><h3>Ghi nhận sự kiện mới</h3><form id="fm" class="card grid">${form(EF)}<div class="acts full"><button class="btn" type="submit">Ghi nhận</button></div></form>`;
+        }</div>` + (r.status === 'RESIDING' ? `<h3>Ghi nhận sự kiện mới</h3><form id="fm" class="card grid">${form(fields)}<div class="acts full"><button class="btn" type="submit">Ghi nhận</button></div></form>` : '');
+    if (r.status !== 'RESIDING') return;
     const t = $('#f_type');
-    const er = $('#row_end_date');
-    const sync = () => er.classList.toggle('hide', !TEMP.includes(t.value));
+    const field = (name, visible, required = visible) => {
+        $(`#row_${name}`).classList.toggle('hide', !visible);
+        $(`#f_${name}`).required = required;
+    };
+    const sync = () => {
+        const temporary = TEMP.includes(t.value);
+        field('end_date', temporary);
+        field('reason', temporary);
+        field('permanent_address', t.value === 'TEMPORARY_STAY');
+        field('destination_address', t.value === 'TEMPORARY_ABSENCE' || t.value === 'MOVE_OUT');
+        field('new_head_resident_id', t.value === 'MOVE_OUT' || t.value === 'DEATH', false);
+    };
     t.onchange = sync;
     sync();
     bind($('#fm'), async () => {
-        await api.addEvent(id, collect($('#fm'), EF));
+        const body = collect($('#fm'), fields);
+        if (body.new_head_resident_id) body.new_head_resident_id = Number(body.new_head_resident_id);
+        await api.addEvent(id, body);
         toast('Đã ghi nhận sự kiện');
         route();
     });
@@ -322,8 +341,6 @@ async function route() {
     location.hash = '#/';
 }
 
-$('#role').textContent = role || '';
-$('#role').hidden = !role;
 $('#out').onclick = async () => {
     try {
         await api.logout();
@@ -331,5 +348,10 @@ $('#out').onclick = async () => {
     sessionStorage.clear();
     location.href = '/login.html';
 };
-window.addEventListener('hashchange', route);
-route();
+api.me().then(({role}) => {
+    canEdit = role === 'BQT';
+    $('#role').textContent = canEdit ? 'Ban quản trị' : 'Thủ quỹ';
+    $('#role').hidden = false;
+    window.addEventListener('hashchange', route);
+    return route();
+}).catch(error => { app.textContent = error.message; });

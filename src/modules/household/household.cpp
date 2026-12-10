@@ -21,6 +21,24 @@ std::string toLowerAscii(std::string_view s)
 
 } // namespace
 
+std::vector<Household> IHouseholdRepository::searchHouseholds(
+    std::string_view keyword, std::optional<HouseholdStatus> status) const
+{
+    const auto folded_keyword = normalizeVietnameseFold(keyword);
+    std::vector<Household> results;
+    for (const auto& household : findAllHouseholds()) {
+        if (status && household.status != *status) {
+            continue;
+        }
+        if (folded_keyword.empty() ||
+            normalizeVietnameseFold(household.apartment_code).find(folded_keyword) != std::string::npos ||
+            normalizeVietnameseFold(household.head_name).find(folded_keyword) != std::string::npos) {
+            results.push_back(household);
+        }
+    }
+    return results;
+}
+
 HouseholdService::HouseholdService(ISessionAuthorizer& auth_service)
     : auth_service_(auth_service),
       owned_repository_(std::make_unique<InMemoryHouseholdRepository>()),

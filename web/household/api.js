@@ -49,19 +49,21 @@ async function req(method, path, body) {
         const m = d && (d.message || d.error);
         throw new ApiErr(r.status, typeof m === 'string' ? m : MSG[r.status] || 'Có lỗi xảy ra');
     }
-    return d;
+    return d?.data ?? d;
 }
 
 const enc = encodeURIComponent;
 
 const api = {
+    me: () => req('GET', '/auth/me'),
     logout: () => req('POST', '/auth/logout'),
     households: (q) => req('GET', '/households' + qs(q)),
     createHousehold: (b) => req('POST', '/households', b),
     household: (c) => req('GET', '/households/' + enc(c)),
     updateHousehold: (c, b) => req('PUT', '/households/' + enc(c), b),
     history: (c) => req('GET', '/households/' + enc(c) + '/history'),
-    residents: (c) => req('GET', '/households/' + enc(c) + '/residents'),
+    residents: (c, archived = false) => req('GET', '/households/' + enc(c) + '/residents' + (archived ? '?include_inactive=1' : '')),
+    payments: (c) => req('GET', '/households/' + enc(c) + '/payments'),
     addResident: (c, b) => req('POST', '/households/' + enc(c) + '/residents', b),
     updateResident: (id, b) => req('PUT', '/residents/' + enc(id), b),
     events: (id) => req('GET', '/residents/' + enc(id) + '/events'),
