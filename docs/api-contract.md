@@ -69,6 +69,13 @@ contains `old_unit_price_vnd`, `new_unit_price_vnd`, `effective_at` (UTC) and
 | POST | /receipts/{id}/void | Void receipt | THU_QUY | US-10 |
 | GET | /households/{code}/payments | Household payment history | BQT, THU_QUY | US-11 |
 
+US-09 generation accepts `{ "period": "YYYY-MM" }` and returns the counts of
+created and existing notices for eligible households. The list accepts an optional
+`period` query parameter. Details include the area and unit prices captured when
+the notice was created, the prorated days and the total in whole VND. Each line
+is rounded to whole VND before totaling. Monthly mandatory vehicle fees require
+vehicle data, which is outside the v1.0 vehicle-fee scope.
+
 ## 6. Reports
 
 | Method | Endpoint | Description | Access | User Story |

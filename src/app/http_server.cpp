@@ -3,6 +3,8 @@
 #include "modules/auth/infra/pg_auth_repository.hpp"
 #include "modules/fee/api/fee_routes.hpp"
 #include "modules/fee/infra/pg_fee_repository.hpp"
+#include "modules/payment/api/invoice_routes.hpp"
+#include "modules/payment/infra/pg_invoice_repository.hpp"
 
 #include <crow.h>
 #include <cstdlib>
@@ -92,12 +94,16 @@ int main()
     AuthService auth(repository, hasher);
     PgFeeRepository fee_repository(database_url);
     FeeService fees(auth, fee_repository);
+    PgInvoiceRepository invoice_repository(database_url);
+    InvoiceService invoices(auth, invoice_repository);
     crow::SimpleApp app;
 
     CROW_ROUTE(app, "/")([] { return htmlPage("web/login.html"); });
     CROW_ROUTE(app, "/login.html")([] { return htmlPage("web/login.html"); });
     CROW_ROUTE(app, "/fees.html")([] { return htmlPage("web/fees.html"); });
+    CROW_ROUTE(app, "/invoices.html")([] { return htmlPage("web/invoices.html"); });
     registerFeeRoutes(app, fees, sessionToken);
+    registerInvoiceRoutes(app, invoices, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
             return repository.ping() ? jsonResponse(200, "Database ready.")

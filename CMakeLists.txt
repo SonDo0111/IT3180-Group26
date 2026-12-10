@@ -18,6 +18,7 @@ add_library(apartment_core
     src/modules/report/report.cpp
     src/modules/report/api/report_controller.cpp
     src/modules/fee/fee.cpp
+    src/modules/payment/payment.cpp
 )
 
 target_include_directories(apartment_core PUBLIC
@@ -96,6 +97,8 @@ if(IT3180_BUILD_SERVER)
     add_executable(apartment_server src/app/http_server.cpp
         src/modules/fee/api/fee_routes.cpp
         src/modules/fee/infra/pg_fee_repository.cpp
+        src/modules/payment/api/invoice_routes.cpp
+        src/modules/payment/infra/pg_invoice_repository.cpp
     )
     target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow pqxx)
 

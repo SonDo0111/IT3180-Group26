@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Thông báo phí | BlueMoon</title>
+    <style>
+        body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
+        main { max-width: 960px; margin: 32px auto; padding: 24px; background: white; }
+        button, input { font: inherit; padding: 8px; }
+        form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 10px; border-bottom: 1px solid #dbe3ee; text-align: left; }
+    </style>
+</head>
+<body>
+<main>
+    <a href="/">Về màn hình chính</a>
+    <h1>Thông báo phí</h1>
+    <form id="period-form">
+        <label for="period">Kỳ thu</label>
+        <input id="period" type="month" required>
+        <button type="submit">Xem danh sách</button>
+        <button id="generate" type="button" hidden>Lập thông báo</button>
+    </form>
+    <p id="message" role="status"></p>
+    <div class="table-wrap">
+        <table aria-label="Thông báo phí theo kỳ">
+            <thead><tr><th>Căn hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Tổng phải nộp</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
+            <tbody id="notice-list"></tbody>
+        </table>
+    </div>
+    <section id="detail" hidden>
+        <h2 id="detail-title">Chi tiết</h2>
+        <p id="basis"></p>
+        <div class="table-wrap">
+            <table aria-labelledby="detail-title">
+                <thead><tr><th>Khoản thu</th><th>Cách tính</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>
+                <tbody id="lines"></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+<script>
+    const month = document.querySelector('#period');
+    const message = document.querySelector('#message');
+    const generate = document.querySelector('#generate');
+    const now = new Date();
+    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
+
+    async function request(path, data) {
+        const options = { credentials: 'same-origin' };
+        if (data) {
+            options.method = 'POST';
+            options.headers = { 'Content-Type': 'application/json' };
+            options.body = JSON.stringify(data);
+        }
+        const response = await fetch('/api' + path, options);
+        if (response.status === 401) {
+            location.assign('/login.html');
+            throw new Error('Phiên đăng nhập đã hết hạn.');
+        }
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message);
+        return result;
+    }
+
+    function cells(row, values) {
+        for (const value of values) row.insertCell().textContent = value;
+    }
+
+    async function showDetail(id) {
+        const { data: invoice } = await request(`/invoices/${id}`);
+        document.querySelector('#detail-title').textContent = `Căn hộ ${invoice.apartment_code}`;
+        document.querySelector('#basis').textContent = `Diện tích ${invoice.area_m2} m². Thời gian cư trú ${invoice.occupied_days}/${invoice.period_days} ngày.`;
+        const lines = document.querySelector('#lines');
+        lines.replaceChildren();
+        for (const line of invoice.lines) {
+            const multiplier = line.calculation === 'AREA' ? `${invoice.area_m2} m² × ` : '';
+            cells(lines.insertRow(), [line.fee_name,
+                `${multiplier}${invoice.occupied_days}/${invoice.period_days} ngày × đơn giá`,
+                currency.format(line.unit_price_vnd), currency.format(line.amount_vnd)]);
+        }
+        document.querySelector('#detail').hidden = false;
+    }
+
+    async function load() {
+        message.textContent = '';
+        document.querySelector('#detail').hidden = true;
+        const list = document.querySelector('#notice-list');
+        list.replaceChildren();
+        const result = await request('/invoices?' + new URLSearchParams({ period: month.value }));
+        if (!result.data.length) message.textContent = 'Chưa có thông báo phí trong kỳ này.';
+        for (const invoice of result.data) {
+            const row = list.insertRow();
+            cells(row, [invoice.apartment_code, invoice.period, invoice.due_date,
+                currency.format(invoice.total_vnd), 'Chưa nộp']);
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = 'Xem';
+            button.addEventListener('click', () => showDetail(invoice.id).catch(showError));
+            row.insertCell().append(button);
+        }
+    }
+
+    function showError(error) { message.textContent = error.message; }
+
+    document.querySelector('#period-form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        load().catch(showError);
+    });
+    generate.addEventListener('click', async () => {
+        if (!month.reportValidity()) return;
+        generate.disabled = true;
+        try {
+            const result = await request('/invoices/generate', { period: month.value });
+            await load();
+            message.textContent = `Đã lập ${result.data.created}, đã có ${result.data.existing}. ${result.message}`;
+        } catch (error) { showError(error); }
+        finally { generate.disabled = false; }
+    });
+    request('/auth/me').then(({ data }) => {
+        generate.hidden = data.role !== 'THU_QUY';
+        return load();
+    }).catch(showError);
+</script>
+</body>
+</html>
