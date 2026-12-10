@@ -26,6 +26,9 @@ public:
                            TimePoint now = std::chrono::system_clock::now());
     Result issueRegistrationCode(std::string_view token, Role role, std::string& code,
                                  TimePoint now = std::chrono::system_clock::now());
+    Result profile(std::string_view token, std::optional<AccountContact> update,
+                   std::optional<AccountProfile>& output,
+                   TimePoint now = std::chrono::system_clock::now());
     Result authorizeAction(std::string_view token, Permission permission, TimePoint now) override;
     std::optional<SessionInfo> getSessionInfo(std::string_view token) const override;
 

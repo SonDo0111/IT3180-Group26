@@ -136,6 +136,25 @@ public:
         return result[0][0].as<std::string>();
     }
 
+    std::optional<AccountContact> findContact(std::string_view username) override
+    {
+        const auto rows = tx_.exec(
+            "SELECT coalesce(full_name,''), coalesce(phone,''), coalesce(email,'') "
+            "FROM accounts WHERE username=$1", pqxx::params{std::string{username}});
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+        return AccountContact{rows[0][0].as<std::string>(), rows[0][1].as<std::string>(),
+                              rows[0][2].as<std::string>()};
+    }
+
+    void updateContact(std::string_view username, const AccountContact& contact) override
+    {
+        tx_.exec("UPDATE accounts SET full_name=$2, phone=NULLIF($3,''), email=NULLIF($4,''), "
+                 "updated_at=clock_timestamp(), version=version+1 WHERE username=$1",
+                 pqxx::params{std::string{username}, contact.full_name, contact.phone, contact.email});
+    }
+
     bool useRegistrationCode(std::string_view code, Role role, TimePoint now) override
     {
         return !tx_.exec(

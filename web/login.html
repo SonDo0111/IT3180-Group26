@@ -60,6 +60,23 @@
         <p><a href="/fees.html">Danh mục khoản thu</a></p>
         <p><a href="/invoices.html">Thông báo phí</a></p>
         <p><a href="/reports.html">Báo cáo thu và công nợ</a></p>
+        <details id="profile">
+            <summary>Thông tin cá nhân</summary>
+            <form id="profile-form">
+                <label for="profile-username">Tên đăng nhập</label>
+                <input id="profile-username" readonly>
+                <label for="profile-role">Vai trò</label>
+                <input id="profile-role" readonly>
+                <label for="profile-full-name">Họ tên</label>
+                <input id="profile-full-name" name="full_name" autocomplete="name" maxlength="120" required>
+                <label for="profile-phone">Số điện thoại</label>
+                <input id="profile-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}">
+                <label for="profile-email">Email</label>
+                <input id="profile-email" name="email" type="email" autocomplete="email" maxlength="254">
+                <button type="submit" disabled>Lưu thông tin</button>
+                <p id="profile-result" role="status"></p>
+            </form>
+        </details>
         <details>
             <summary>Đổi mật khẩu</summary>
             <form id="change-password">
@@ -97,6 +114,10 @@
     const registration = document.querySelector('#registration');
     const codePanel = document.querySelector('#registration-codes');
     const codeResult = document.querySelector('#code-result');
+    const profilePanel = document.querySelector('#profile');
+    const profileForm = document.querySelector('#profile-form');
+    const profileResult = document.querySelector('#profile-result');
+    const profileSave = profileForm.querySelector('button');
     function showLogin() {
         sessionStorage.removeItem('role');
         login.hidden = false;
@@ -107,6 +128,10 @@
         passwordForm.reset();
         passwordResult.textContent = '';
         passwordForm.closest('details').open = false;
+        profilePanel.open = false;
+        profileForm.reset();
+        profileSave.disabled = true;
+        profileResult.textContent = '';
     }
     function showHome(data) {
         sessionStorage.setItem('role', data.role);
@@ -127,6 +152,47 @@
         }
         return data;
     }
+    function fillProfile(data) {
+        document.querySelector('#profile-username').value = data.username;
+        document.querySelector('#profile-role').value = data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
+        for (const field of ['full_name', 'phone', 'email']) {
+            profileForm.elements[field].value = data[field];
+        }
+    }
+    function profileError(error) {
+        if (error.status === 401) {
+            showLogin();
+            message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
+        } else {
+            profileResult.textContent = error.message;
+        }
+    }
+    profilePanel.addEventListener('toggle', async () => {
+        if (!profilePanel.open) return;
+        profileSave.disabled = true;
+        profileResult.textContent = 'Đang tải…';
+        try {
+            const result = await request('/auth/profile');
+            if (home.hidden || !profilePanel.open) return;
+            fillProfile(result.data);
+            profileResult.textContent = '';
+            profileSave.disabled = false;
+        } catch (error) { profileError(error); }
+    });
+    profileForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        profileSave.disabled = true;
+        try {
+            const result = await request('/auth/profile', {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.fromEntries(new FormData(profileForm)))
+            });
+            if (home.hidden) return;
+            fillProfile(result.data);
+            profileResult.textContent = result.message;
+        } catch (error) { profileError(error); }
+        finally { profileSave.disabled = home.hidden; }
+    });
     login.addEventListener('submit', async (event) => {
         event.preventDefault();
         const button = login.querySelector('button');

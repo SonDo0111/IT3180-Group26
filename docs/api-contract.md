@@ -23,6 +23,8 @@
 | POST | /auth/register | Register account | Public | US-15 |
 | POST | /auth/registration-codes | Issue a one-time registration code | BQT | US-15 |
 | POST | /auth/change-password | Change password | Authenticated | US-02 |
+| GET | /auth/profile | Xem thông tin tài khoản đang đăng nhập | BQT, THU_QUY | US-16 |
+| PUT | /auth/profile | Sửa `full_name`, `phone`, `email` của tài khoản đang đăng nhập | BQT, THU_QUY | US-16 |
 
 For US-02, send `old_password`, `new_password`, and `confirmation` as JSON strings.
 The endpoint uses the active session cookie. It returns `200` after saving the
