@@ -37,6 +37,27 @@ Result unauthorized()
     return Result::fail("Phien dang nhap khong hop le hoac da het han.", ErrorCode::kUnauthorized);
 }
 
+bool validBcryptInput(std::string_view password)
+{
+    return !password.empty() && password.size() <= 72 &&
+           password.find('\0') == std::string_view::npos;
+}
+
+bool meetsPasswordPolicy(std::string_view password)
+{
+    bool upper = false;
+    bool lower = false;
+    bool digit = false;
+    std::size_t characters = 0;
+    for (const unsigned char c : password) {
+        upper = upper || (c >= 'A' && c <= 'Z');
+        lower = lower || (c >= 'a' && c <= 'z');
+        digit = digit || (c >= '0' && c <= '9');
+        characters += (c & 0xc0) != 0x80;
+    }
+    return characters >= 8 && upper && lower && digit;
+}
+
 } // namespace
 
 AuthService::AuthService(IAuthRepository& repository, const IPasswordHasher& hasher)
@@ -50,7 +71,7 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
     auto tx = repository_.begin();
     // Keep invalid inputs out of the SQL parameters and bcrypt's 72-byte truncation boundary.
     if (name.empty() || name.size() > 64 || name.find('\0') != std::string::npos ||
-        password.empty() || password.size() > 72 || password.find('\0') != std::string::npos) {
+        !validBcryptInput(password)) {
         const auto attempted = name.find('\0') == std::string::npos
                                    ? std::string_view{name}
                                    : std::string_view{};
@@ -160,6 +181,109 @@ Result AuthService::logout(std::string_view token, TimePoint now)
     tx->endSession(token, "LOGGED_OUT", now);
     tx->commit();
     return Result::ok("Dang xuat thanh cong.");
+}
+
+Result AuthService::changePassword(std::string_view token, std::string_view old_password,
+                                   std::string_view new_password, std::string_view confirmation,
+                                   TimePoint now)
+{
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    // Khóa bản ghi tài khoản cho tới khi đổi mật khẩu xong để hai yêu cầu không ghi đè nhau.
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE" ||
+        session->account_status != AccountStatus::kActive) {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (new_password != confirmation) {
+        return Result::fail("Mật khẩu xác nhận không khớp.");
+    }
+    if (!validBcryptInput(new_password) || !meetsPasswordPolicy(new_password)) {
+        return Result::fail("Mật khẩu phải có ít nhất 8 ký tự, gồm chữ hoa A-Z, chữ thường a-z "
+                            "và chữ số, tối đa 72 byte.");
+    }
+    const auto account = tx->findAccount(session->info.username);
+    if (!account) {
+        return unauthorized();
+    }
+    if (!validBcryptInput(old_password) || !hasher_.verify(old_password, account->password_hash)) {
+        return Result::fail("Mật khẩu hiện tại không đúng.");
+    }
+    if (new_password == old_password) {
+        return Result::fail("Mật khẩu mới phải khác mật khẩu hiện tại.");
+    }
+    tx->updatePassword(account->id, hasher_.hash(new_password), now);
+    tx->touchSession(token, now);
+    tx->commit();
+    return Result::ok("Đổi mật khẩu thành công.");
+}
+
+Result AuthService::registerAccount(RegistrationRequest request, TimePoint now)
+{
+    request.username = trimCopy(request.username);
+    request.full_name = trimCopy(request.full_name);
+    if (request.username.empty() || request.username.size() > 64 ||
+        request.full_name.empty() || request.full_name.size() > 120 ||
+        request.username.find('\0') != std::string::npos ||
+        request.full_name.find('\0') != std::string::npos) {
+        return Result::fail("Vui lòng nhập họ tên và tên đăng nhập hợp lệ.");
+    }
+    if (request.phone.size() != 10 || request.phone.front() != '0' || !isAllDigits(request.phone)) {
+        return Result::fail("Số điện thoại phải có 10 chữ số và bắt đầu bằng 0.");
+    }
+    if (request.password != request.confirmation) {
+        return Result::fail("Mật khẩu xác nhận không khớp.");
+    }
+    if (!validBcryptInput(request.password) || !meetsPasswordPolicy(request.password)) {
+        return Result::fail("Mật khẩu phải có ít nhất 8 ký tự, gồm chữ hoa A-Z, chữ thường a-z "
+                            "và chữ số, tối đa 72 byte.");
+    }
+    if (request.code.size() != 8 || request.code.find('\0') != std::string::npos) {
+        return Result::fail("Mã đăng ký phải có đúng 8 ký tự.");
+    }
+    auto tx = repository_.begin();
+    // Chỉ đánh dấu mã đã dùng khi giao dịch tạo tài khoản thành công.
+    if (!tx->useRegistrationCode(request.code, request.role, now)) {
+        return Result::fail("Mã đăng ký không hợp lệ, sai vai trò hoặc đã được sử dụng.");
+    }
+    if (!tx->insertAccount(request, hasher_.hash(request.password))) {
+        return Result::fail("Tên đăng nhập đã tồn tại.", ErrorCode::kConflict);
+    }
+    tx->commit();
+    return Result::ok("Đăng ký thành công. Bạn có thể đăng nhập.");
+}
+
+Result AuthService::issueRegistrationCode(std::string_view token, Role role, std::string& code,
+                                          TimePoint now)
+{
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE" ||
+        session->account_status != AccountStatus::kActive) {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->info.role != Role::BQT) {
+        return Result::fail("Chỉ Ban quản trị được cấp mã đăng ký.", ErrorCode::kForbidden);
+    }
+    code = tx->issueRegistrationCode(session->info.username, role, now);
+    tx->touchSession(token, now);
+    tx->commit();
+    return Result::ok("Đã cấp mã đăng ký.");
 }
 
 std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view token) const

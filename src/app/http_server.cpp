@@ -83,6 +83,39 @@ crow::response serverError()
     return jsonResponse(500, "Loi he thong.");
 }
 
+crow::json::rvalue readAuthJson(const crow::request& request)
+{
+    if (request.body.size() > 4096 ||
+        !request.get_header_value("Content-Type").starts_with("application/json")) {
+        return {};
+    }
+    auto body = crow::json::load(request.body);
+    if (!body || body.t() != crow::json::type::Object) {
+        return {};
+    }
+    return body;
+}
+
+bool hasText(const crow::json::rvalue& body, const char* field)
+{
+    return body.has(field) && body[field].t() == crow::json::type::String;
+}
+
+std::optional<Role> registrationRole(const crow::json::rvalue& body)
+{
+    if (!hasText(body, "role")) {
+        return std::nullopt;
+    }
+    const std::string value(body["role"].s());
+    if (value == "BQT") {
+        return Role::BQT;
+    }
+    if (value == "THU_QUY") {
+        return Role::ThuQuy;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 int main()
@@ -185,6 +218,83 @@ int main()
             return serverError();
         }
     });
+
+    CROW_ROUTE(app, "/api/auth/register").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                const auto body = readAuthJson(request);
+                if (!body) {
+                    return jsonResponse(400, "Yêu cầu đăng ký không hợp lệ.");
+                }
+                const auto role = registrationRole(body);
+                if (!role) {
+                    return jsonResponse(400, "Vui lòng chọn vai trò hợp lệ.");
+                }
+                for (const auto* field : {"full_name", "username", "phone", "password",
+                                          "confirmation", "code"}) {
+                    if (!hasText(body, field)) {
+                        return jsonResponse(400, "Vui lòng nhập đủ thông tin đăng ký.");
+                    }
+                }
+                const auto result = auth.registerAccount({std::string(body["full_name"].s()),
+                    std::string(body["username"].s()), std::string(body["phone"].s()),
+                    std::string(body["password"].s()), std::string(body["confirmation"].s()),
+                    *role, std::string(body["code"].s())});
+                return jsonResponse(result.success ? 201 : errorCodeToHttpStatus(result.code),
+                                    result.message);
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
+
+    CROW_ROUTE(app, "/api/auth/registration-codes").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                const auto body = readAuthJson(request);
+                const auto role = body ? registrationRole(body) : std::nullopt;
+                if (!role) {
+                    return jsonResponse(400, "Vui lòng chọn vai trò hợp lệ.");
+                }
+                std::string code;
+                const auto result = auth.issueRegistrationCode(sessionToken(request), *role, code);
+                if (!result.success) {
+                    return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+                }
+                crow::json::wvalue output;
+                output["success"] = true;
+                output["data"]["code"] = std::move(code);
+                crow::response response(201, output.dump());
+                response.set_header("Content-Type", "application/json; charset=utf-8");
+                response.set_header("Cache-Control", "no-store");
+                return response;
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
+
+    CROW_ROUTE(app, "/api/auth/change-password").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                const auto body = readAuthJson(request);
+                if (!body) {
+                    return jsonResponse(400, "Yêu cầu đổi mật khẩu không hợp lệ.");
+                }
+                for (const auto* field : {"old_password", "new_password", "confirmation"}) {
+                    if (!hasText(body, field)) {
+                        return jsonResponse(400, "Vui lòng nhập đủ thông tin đổi mật khẩu.");
+                    }
+                }
+                const auto result = auth.changePassword(sessionToken(request),
+                    std::string(body["old_password"].s()), std::string(body["new_password"].s()),
+                    std::string(body["confirmation"].s()));
+                return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
 
     CROW_ROUTE(app, "/api/auth/logout").methods(crow::HTTPMethod::POST)(
         [&auth](const crow::request& request) {

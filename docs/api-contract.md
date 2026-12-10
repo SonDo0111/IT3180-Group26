@@ -21,7 +21,19 @@
 | POST | /auth/login | Login | Public | US-01 |
 | POST | /auth/logout | Logout | Authenticated | US-01 |
 | POST | /auth/register | Register account | Public | US-15 |
+| POST | /auth/registration-codes | Issue a one-time registration code | BQT | US-15 |
 | POST | /auth/change-password | Change password | Authenticated | US-02 |
+
+For US-02, send `old_password`, `new_password`, and `confirmation` as JSON strings.
+The endpoint uses the active session cookie. It returns `200` after saving the
+new bcrypt hash, `400` for invalid input or an incorrect current password, and
+`401` when the session is missing or expired.
+
+For US-15, the registration request carries `full_name`, `username`, `phone`,
+`password`, `confirmation`, `role` and `code`. The role is `BQT` or `THU_QUY`.
+The code issuance request carries `role` and returns `data.code` once. Each code
+has eight characters, belongs to one role and can be redeemed once. Apply
+migration 007 before using these endpoints.
 
 ## 3. Household and Residents
 

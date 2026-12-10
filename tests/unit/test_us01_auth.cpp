@@ -16,6 +16,8 @@ struct State {
                         std::nullopt};
     std::unordered_map<std::string, AuthSession> sessions{};
     std::vector<std::string> history{};
+    std::optional<Role> registration_role{};
+    bool registration_used{false};
 };
 
 class FakeTransaction final : public IAuthTransaction {
@@ -30,6 +32,34 @@ public:
     void updateAccount(const AuthAccount& account, TimePoint) override
     {
         working_.account = account;
+    }
+    void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint) override
+    {
+        assert(working_.account.id == account_id);
+        working_.account.password_hash = hash;
+    }
+    std::string issueRegistrationCode(std::string_view, Role role, TimePoint) override
+    {
+        working_.registration_role = role;
+        working_.registration_used = false;
+        return "ABCDE123";
+    }
+    bool useRegistrationCode(std::string_view code, Role role, TimePoint) override
+    {
+        if (code != "ABCDE123" || working_.registration_role != role || working_.registration_used) {
+            return false;
+        }
+        working_.registration_used = true;
+        return true;
+    }
+    bool insertAccount(const RegistrationRequest& request, std::string_view hash) override
+    {
+        if (request.username == working_.account.username) {
+            return false;
+        }
+        working_.account = {2, request.username, std::string{hash}, request.role,
+                            AccountStatus::kActive};
+        return true;
     }
     void appendLoginHistory(std::optional<std::int64_t>, std::string_view, std::string_view result,
                             TimePoint) override
@@ -80,9 +110,13 @@ public:
 
 class FakeHasher final : public IPasswordHasher {
 public:
+    std::string hash(std::string_view password) const override
+    {
+        return "fake:" + std::string{password};
+    }
     bool verify(std::string_view password, std::string_view hash) const override
     {
-        return password == "test-password" && hash == "test-hash";
+        return hash == this->hash(password) || (password == "test-password" && hash == "test-hash");
     }
 };
 
@@ -142,11 +176,61 @@ void testAuthorizationAndSession()
            ErrorCode::kUnauthorized);
 }
 
+void testChangePassword()
+{
+    FakeRepository repo;
+    FakeHasher hasher;
+    AuthService auth(repo, hasher);
+    const auto now = system_clock::now();
+    constexpr std::string_view old_password = "OldPassword1";
+    constexpr std::string_view new_password = "NewPassword2";
+    repo.state.account.password_hash = hasher.hash(old_password);
+
+    assert(auth.changePassword("", old_password, new_password, new_password, now).code ==
+           ErrorCode::kUnauthorized);
+    const auto login = auth.login("admin", old_password, now);
+    assert(login.status_code == 200);
+    const auto& token = login.session_token;
+    assert(!auth.changePassword(token, "wrong", new_password, new_password, now).success);
+    assert(!auth.changePassword(token, old_password, new_password, "Mismatch3", now).success);
+    assert(!auth.changePassword(token, old_password, "weak", "weak", now).success);
+    assert(!auth.changePassword(token, old_password, old_password, old_password, now).success);
+    assert(repo.state.account.password_hash == hasher.hash(old_password));
+    assert(auth.changePassword(token, old_password, new_password, new_password, now).success);
+    assert(auth.login("admin", old_password, now).status_code == 401);
+    assert(auth.login("admin", new_password, now).status_code == 200);
+}
+
+void testRegistration()
+{
+    FakeRepository repo;
+    FakeHasher hasher;
+    AuthService auth(repo, hasher);
+    const auto now = system_clock::now();
+    const auto login = auth.login("admin", "test-password", now);
+    std::string code;
+    assert(auth.issueRegistrationCode(login.session_token, Role::ThuQuy, code, now).success);
+    RegistrationRequest request{"Lê Minh", "admin", "0912345678", "NewPassword2", "NewPassword2",
+                                Role::ThuQuy, code};
+    assert(auth.registerAccount(request, now).code == ErrorCode::kConflict);
+    assert(!repo.state.registration_used);
+    request.username = "new-user";
+    request.role = Role::BQT;
+    assert(!auth.registerAccount(request, now).success);
+    request.role = Role::ThuQuy;
+    assert(auth.registerAccount(request, now).success);
+    assert(repo.state.account.password_hash == hasher.hash(request.password));
+    request.username = "another-user";
+    assert(!auth.registerAccount(request, now).success);
+}
+
 } // namespace
 
 int main()
 {
     testLoginAndLockout();
     testAuthorizationAndSession();
+    testChangePassword();
+    testRegistration();
     std::cout << "[PASS] US-01 login, lockout, audit, RBAC, idle timeout and logout.\n";
 }

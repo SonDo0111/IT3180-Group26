@@ -28,6 +28,11 @@ Role parseRole(std::string_view role)
     throw std::runtime_error("Unknown account role");
 }
 
+const char* roleName(Role role)
+{
+    return role == Role::BQT ? "BQT" : "THU_QUY";
+}
+
 AccountStatus parseStatus(std::string_view status)
 {
     if (status == "ACTIVE") {
@@ -102,6 +107,51 @@ public:
             "INSERT INTO login_history(account_id, attempted_username, result, occurred_at) "
             "VALUES(NULLIF($1::bigint,0),LEFT($2,64),$3,to_timestamp($4::float8))",
             account_id.value_or(0), std::string{username}, std::string{result}, epoch(now));
+    }
+
+    void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint now) override
+    {
+        tx_.exec("UPDATE accounts SET password_hash=$2, updated_at=to_timestamp($3::float8), "
+                 "version=version+1 WHERE id=$1",
+                 pqxx::params{account_id, std::string{hash}, epoch(now)});
+    }
+
+    std::string issueRegistrationCode(std::string_view issuer, Role role, TimePoint now) override
+    {
+        // Sáu byte ngẫu nhiên tạo thành mã 8 ký tự. CSDL chỉ giữ giá trị SHA-256 của mã.
+        const auto result = tx_.exec(
+            "WITH generated AS MATERIALIZED ("
+            "  SELECT translate(encode(substring(uuid_send(gen_random_uuid()) from 1 for 6),"
+            "    'base64'), '+/', '-_') AS code"
+            "), inserted AS ("
+            "  INSERT INTO registration_codes(code_hash, role, issued_by, issued_at)"
+            "  SELECT sha256(convert_to(g.code,'UTF8')), $2, a.id, to_timestamp($3::float8)"
+            "  FROM generated g CROSS JOIN accounts a WHERE a.username=$1 RETURNING code_hash"
+            ") SELECT g.code FROM generated g JOIN inserted i"
+            " ON i.code_hash=sha256(convert_to(g.code,'UTF8'))",
+            pqxx::params{std::string{issuer}, roleName(role), epoch(now)});
+        if (result.empty()) {
+            throw std::runtime_error("Could not issue registration code");
+        }
+        return result[0][0].as<std::string>();
+    }
+
+    bool useRegistrationCode(std::string_view code, Role role, TimePoint now) override
+    {
+        return !tx_.exec(
+            "UPDATE registration_codes SET used_at=to_timestamp($3::float8)"
+            " WHERE code_hash=sha256(convert_to($1,'UTF8')) AND role=$2"
+            " AND used_at IS NULL AND issued_at<=to_timestamp($3::float8) RETURNING code_hash",
+            pqxx::params{std::string{code}, roleName(role), epoch(now)}).empty();
+    }
+
+    bool insertAccount(const RegistrationRequest& request, std::string_view hash) override
+    {
+        return !tx_.exec(
+            "INSERT INTO accounts(username, full_name, phone, password_hash, role)"
+            " VALUES($1,$2,$3,$4,$5) ON CONFLICT (lower(username)) DO NOTHING RETURNING id",
+            pqxx::params{request.username, request.full_name, request.phone, std::string{hash},
+                         roleName(request.role)}).empty();
     }
 
     std::string createSession(std::int64_t account_id, TimePoint now) override
