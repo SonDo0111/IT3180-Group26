@@ -11,8 +11,8 @@
                border: 1px solid #dbe3ee; border-radius: 12px; }
         h1 { margin-top: 0; }
         label { display: block; margin: 16px 0 6px; font-weight: 600; }
-        input, button { width: 100%; padding: 12px; font: inherit; border-radius: 6px; }
-        input { border: 1px solid #94a3b8; }
+        input, select, button { width: 100%; padding: 12px; font: inherit; border-radius: 6px; }
+        input, select { border: 1px solid #94a3b8; }
         button { margin-top: 20px; border: 0; color: white; background: #174b88; cursor: pointer; }
         button:disabled { opacity: .6; cursor: default; }
         #message { color: #b91c1c; overflow-wrap: anywhere; }
@@ -29,6 +29,30 @@
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button type="submit">Đăng nhập</button>
     </form>
+    <details id="registration">
+        <summary>Đăng ký tài khoản</summary>
+        <form id="register">
+            <label for="reg-full-name">Họ và tên</label>
+            <input id="reg-full-name" name="full_name" autocomplete="name" maxlength="120" required>
+            <label for="reg-username">Tên đăng nhập</label>
+            <input id="reg-username" name="username" autocomplete="username" maxlength="64" required>
+            <label for="reg-phone">Số điện thoại</label>
+            <input id="reg-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}" maxlength="10" required>
+            <label for="reg-password">Mật khẩu</label>
+            <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+            <label for="reg-confirmation">Xác nhận mật khẩu</label>
+            <input id="reg-confirmation" name="confirmation" type="password" autocomplete="new-password" required>
+            <label for="reg-role">Vai trò</label>
+            <select id="reg-role" name="role" required>
+                <option value="">Chọn vai trò</option><option value="BQT">Ban quản trị</option>
+                <option value="THU_QUY">Thủ quỹ</option>
+            </select>
+            <label for="reg-code">Mã 8 ký tự do Ban quản trị cấp</label>
+            <input id="reg-code" name="code" minlength="8" maxlength="8" autocomplete="off" required>
+            <button type="submit">Đăng ký</button>
+            <p id="registration-result" role="status"></p>
+        </form>
+    </details>
     <section id="home" hidden>
         <h2>Màn hình chính</h2>
         <p id="identity"></p>
@@ -46,6 +70,17 @@
                 <p id="password-result" role="status"></p>
             </form>
         </details>
+        <details id="registration-codes" hidden>
+            <summary>Cấp mã đăng ký</summary>
+            <form id="issue-code">
+                <label for="code-role">Vai trò của tài khoản mới</label>
+                <select id="code-role" name="role" required>
+                    <option value="THU_QUY">Thủ quỹ</option><option value="BQT">Ban quản trị</option>
+                </select>
+                <button type="submit">Tạo mã dùng một lần</button>
+                <p id="code-result" role="status"></p>
+            </form>
+        </details>
         <button id="logout" type="button">Đăng xuất</button>
     </section>
     <p id="message" role="alert"></p>
@@ -56,10 +91,16 @@
     const message = document.querySelector('#message');
     const passwordForm = document.querySelector('#change-password');
     const passwordResult = document.querySelector('#password-result');
+    const registration = document.querySelector('#registration');
+    const codePanel = document.querySelector('#registration-codes');
+    const codeResult = document.querySelector('#code-result');
     function showLogin() {
         sessionStorage.removeItem('role');
         login.hidden = false;
         home.hidden = true;
+        registration.hidden = false;
+        codePanel.open = false;
+        codeResult.textContent = '';
         passwordForm.reset();
         passwordResult.textContent = '';
         passwordForm.closest('details').open = false;
@@ -68,6 +109,8 @@
         sessionStorage.setItem('role', data.role);
         document.querySelector('#identity').textContent = `${data.username} — ${data.role}`;
         login.hidden = true;
+        registration.hidden = true;
+        codePanel.hidden = data.role !== 'BQT';
         home.hidden = false;
         message.textContent = '';
     }
@@ -118,6 +161,45 @@
         } finally {
             button.disabled = false;
         }
+    });
+    function postForm(path, form) {
+        return request(path, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(Object.fromEntries(new FormData(form)))
+        });
+    }
+    document.querySelector('#register').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector('button');
+        const status = document.querySelector('#registration-result');
+        button.disabled = true;
+        status.textContent = '';
+        try {
+            const result = await postForm('/auth/register', form);
+            login.username.value = form.elements.username.value;
+            form.reset();
+            registration.open = false;
+            message.textContent = result.message;
+            login.password.focus();
+        } catch (error) { status.textContent = error.message; }
+        finally { button.disabled = false; }
+    });
+    document.querySelector('#issue-code').addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const form = event.currentTarget;
+        const button = form.querySelector('button');
+        button.disabled = true;
+        codeResult.textContent = '';
+        try {
+            const result = await postForm('/auth/registration-codes', form);
+            codeResult.textContent = `Mã dùng một lần: ${result.data.code}`;
+        } catch (error) {
+            if (error.status === 401) {
+                showLogin();
+                message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
+            } else { codeResult.textContent = error.message; }
+        } finally { button.disabled = false; }
     });
     document.querySelector('#logout').addEventListener('click', async () => {
         try {

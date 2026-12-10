@@ -225,6 +225,67 @@ Result AuthService::changePassword(std::string_view token, std::string_view old_
     return Result::ok("Đổi mật khẩu thành công.");
 }
 
+Result AuthService::registerAccount(RegistrationRequest request, TimePoint now)
+{
+    request.username = trimCopy(request.username);
+    request.full_name = trimCopy(request.full_name);
+    if (request.username.empty() || request.username.size() > 64 ||
+        request.full_name.empty() || request.full_name.size() > 120 ||
+        request.username.find('\0') != std::string::npos ||
+        request.full_name.find('\0') != std::string::npos) {
+        return Result::fail("Vui lòng nhập họ tên và tên đăng nhập hợp lệ.");
+    }
+    if (request.phone.size() != 10 || request.phone.front() != '0' || !isAllDigits(request.phone)) {
+        return Result::fail("Số điện thoại phải có 10 chữ số và bắt đầu bằng 0.");
+    }
+    if (request.password != request.confirmation) {
+        return Result::fail("Mật khẩu xác nhận không khớp.");
+    }
+    if (!validBcryptInput(request.password) || !meetsPasswordPolicy(request.password)) {
+        return Result::fail("Mật khẩu phải có ít nhất 8 ký tự, gồm chữ hoa A-Z, chữ thường a-z "
+                            "và chữ số, tối đa 72 byte.");
+    }
+    if (request.code.size() != 8 || request.code.find('\0') != std::string::npos) {
+        return Result::fail("Mã đăng ký phải có đúng 8 ký tự.");
+    }
+    auto tx = repository_.begin();
+    // Chỉ đánh dấu mã đã dùng khi giao dịch tạo tài khoản thành công.
+    if (!tx->useRegistrationCode(request.code, request.role, now)) {
+        return Result::fail("Mã đăng ký không hợp lệ, sai vai trò hoặc đã được sử dụng.");
+    }
+    if (!tx->insertAccount(request, hasher_.hash(request.password))) {
+        return Result::fail("Tên đăng nhập đã tồn tại.", ErrorCode::kConflict);
+    }
+    tx->commit();
+    return Result::ok("Đăng ký thành công. Bạn có thể đăng nhập.");
+}
+
+Result AuthService::issueRegistrationCode(std::string_view token, Role role, std::string& code,
+                                          TimePoint now)
+{
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE" ||
+        session->account_status != AccountStatus::kActive) {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->info.role != Role::BQT) {
+        return Result::fail("Chỉ Ban quản trị được cấp mã đăng ký.", ErrorCode::kForbidden);
+    }
+    code = tx->issueRegistrationCode(session->info.username, role, now);
+    tx->touchSession(token, now);
+    tx->commit();
+    return Result::ok("Đã cấp mã đăng ký.");
+}
+
 std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view token) const
 {
     if (!validToken(token)) {

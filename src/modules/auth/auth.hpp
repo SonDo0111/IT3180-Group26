@@ -22,6 +22,10 @@ public:
     Result changePassword(std::string_view token, std::string_view old_password,
                           std::string_view new_password, std::string_view confirmation,
                           TimePoint now = std::chrono::system_clock::now());
+    Result registerAccount(RegistrationRequest request,
+                           TimePoint now = std::chrono::system_clock::now());
+    Result issueRegistrationCode(std::string_view token, Role role, std::string& code,
+                                 TimePoint now = std::chrono::system_clock::now());
     Result authorizeAction(std::string_view token, Permission permission, TimePoint now) override;
     std::optional<SessionInfo> getSessionInfo(std::string_view token) const override;
 
