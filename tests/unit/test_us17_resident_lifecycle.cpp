@@ -122,6 +122,35 @@ void testUs17Scenarios()
     auto s4_before_birth = controller.handleRecordResidentDeath("tok_bqt", newborn_id, "2026-05-01",
                                                                 today, std::nullopt, t0);
     assert(!s4_before_birth.success && s4_before_birth.status_code == 400);
+    // Regression: Authentication must be checked before input validation.
+    auto move_out_unauthorized = controller.handleRecordResidentMoveOut(
+        "bad_tok", son_id, "2026-11-01", "", std::nullopt, t0);
+
+    assert(!move_out_unauthorized.success);
+    assert(move_out_unauthorized.status_code == 401);
+
+    // ThuQuy cannot record resident move-out.
+    auto move_out_forbidden = controller.handleRecordResidentMoveOut(
+        "tok_cashier", son_id, "2026-11-01", "", std::nullopt, t0);
+
+    assert(!move_out_forbidden.success);
+    assert(move_out_forbidden.status_code == 403);
+
+    // Authorized BQT must provide a destination address.
+    auto move_out_invalid = controller.handleRecordResidentMoveOut(
+        "tok_bqt", son_id, "2026-11-01", "", std::nullopt, t0);
+
+    assert(!move_out_invalid.success);
+    assert(move_out_invalid.status_code == 400);
+
+    // Failed requests must not modify resident status.
+    auto unchanged_resident = repo.findResidentById(son_id);
+
+    assert(unchanged_resident.has_value());
+    assert(unchanged_resident->status == ResidentStatus::kResiding);
+
+    std::cout << "[PASS] Move-out authorization order verified.\n";
+
 
     // US-17 Scenario 1: Resident move-out changes status to kMovedOut and removes from residing
     // list -> 201 Created
