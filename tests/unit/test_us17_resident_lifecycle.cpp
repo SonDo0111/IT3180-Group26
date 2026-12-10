@@ -46,6 +46,23 @@ public:
 private:
     std::unordered_map<std::string, SessionInfo> sessions_{};
 };
+void testCurrentDate()
+{
+    using namespace std::chrono;
+
+    // 10/12/2026, 16:59 UTC = 23:59 in Vietnam.
+    const auto before_midnight =
+        sys_days{year{2026} / 12 / 10} + hours{16} + minutes{59};
+
+    // 10/12/2026, 17:00 UTC = 11/12/2026, 00:00 in Vietnam.
+    const auto after_midnight = before_midnight + minutes{1};
+
+    assert((getCurrentDate(before_midnight) == YmdDate{2026, 12, 10}));
+    assert((getCurrentDate(after_midnight) == YmdDate{2026, 12, 11}));
+
+    std::cout << "[PASS] Current date follows Vietnam timezone.\n";
+}
+
 
 void testUs17Scenarios()
 {
@@ -180,7 +197,10 @@ void testUs17Scenarios()
 
 int main()
 {
+    testCurrentDate();
     testUs17Scenarios();
+
     std::cout << "=== ALL US-17 RESIDENT LIFECYCLE UNIT TESTS PASSED ===\n";
+
     return 0;
 }
