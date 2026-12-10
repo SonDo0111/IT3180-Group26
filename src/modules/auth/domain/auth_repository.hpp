@@ -31,6 +31,7 @@ public:
     virtual ~IAuthTransaction() = default;
     virtual std::optional<AuthAccount> findAccount(std::string_view username) = 0;
     virtual void updateAccount(const AuthAccount& account, TimePoint now) = 0;
+    virtual void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint now) = 0;
     virtual void appendLoginHistory(std::optional<std::int64_t> account_id,
                                     std::string_view username, std::string_view result,
                                     TimePoint now) = 0;
@@ -51,6 +52,7 @@ class IPasswordHasher {
 public:
     virtual ~IPasswordHasher() = default;
     virtual bool verify(std::string_view password, std::string_view hash) const = 0;
+    virtual std::string hash(std::string_view password) const = 0;
 };
 
 } // namespace it3180

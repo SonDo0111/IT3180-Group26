@@ -19,6 +19,9 @@ public:
     LoginResult login(std::string_view username, std::string_view password,
                       TimePoint now = std::chrono::system_clock::now());
     Result logout(std::string_view token, TimePoint now = std::chrono::system_clock::now());
+    Result changePassword(std::string_view token, std::string_view old_password,
+                          std::string_view new_password, std::string_view confirmation,
+                          TimePoint now = std::chrono::system_clock::now());
     Result authorizeAction(std::string_view token, Permission permission, TimePoint now) override;
     std::optional<SessionInfo> getSessionInfo(std::string_view token) const override;
 

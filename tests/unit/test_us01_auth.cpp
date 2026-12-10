@@ -31,6 +31,11 @@ public:
     {
         working_.account = account;
     }
+    void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint) override
+    {
+        assert(working_.account.id == account_id);
+        working_.account.password_hash = hash;
+    }
     void appendLoginHistory(std::optional<std::int64_t>, std::string_view, std::string_view result,
                             TimePoint) override
     {
@@ -80,9 +85,13 @@ public:
 
 class FakeHasher final : public IPasswordHasher {
 public:
+    std::string hash(std::string_view password) const override
+    {
+        return "fake:" + std::string{password};
+    }
     bool verify(std::string_view password, std::string_view hash) const override
     {
-        return password == "test-password" && hash == "test-hash";
+        return hash == this->hash(password) || (password == "test-password" && hash == "test-hash");
     }
 };
 
@@ -142,11 +151,37 @@ void testAuthorizationAndSession()
            ErrorCode::kUnauthorized);
 }
 
+void testChangePassword()
+{
+    FakeRepository repo;
+    FakeHasher hasher;
+    AuthService auth(repo, hasher);
+    const auto now = system_clock::now();
+    constexpr std::string_view old_password = "OldPassword1";
+    constexpr std::string_view new_password = "NewPassword2";
+    repo.state.account.password_hash = hasher.hash(old_password);
+
+    assert(auth.changePassword("", old_password, new_password, new_password, now).code ==
+           ErrorCode::kUnauthorized);
+    const auto login = auth.login("admin", old_password, now);
+    assert(login.status_code == 200);
+    const auto& token = login.session_token;
+    assert(!auth.changePassword(token, "wrong", new_password, new_password, now).success);
+    assert(!auth.changePassword(token, old_password, new_password, "Mismatch3", now).success);
+    assert(!auth.changePassword(token, old_password, "weak", "weak", now).success);
+    assert(!auth.changePassword(token, old_password, old_password, old_password, now).success);
+    assert(repo.state.account.password_hash == hasher.hash(old_password));
+    assert(auth.changePassword(token, old_password, new_password, new_password, now).success);
+    assert(auth.login("admin", old_password, now).status_code == 401);
+    assert(auth.login("admin", new_password, now).status_code == 200);
+}
+
 } // namespace
 
 int main()
 {
     testLoginAndLockout();
     testAuthorizationAndSession();
+    testChangePassword();
     std::cout << "[PASS] US-01 login, lockout, audit, RBAC, idle timeout and logout.\n";
 }

@@ -33,6 +33,19 @@
         <h2>Màn hình chính</h2>
         <p id="identity"></p>
         <p>Đã đăng nhập thành công. Các màn hình nghiệp vụ sẽ được kết nối trong các PR tiếp theo.</p>
+        <details>
+            <summary>Đổi mật khẩu</summary>
+            <form id="change-password">
+                <label for="old-password">Mật khẩu hiện tại</label>
+                <input id="old-password" name="old_password" type="password" autocomplete="current-password" required>
+                <label for="new-password">Mật khẩu mới</label>
+                <input id="new-password" name="new_password" type="password" autocomplete="new-password" required minlength="8">
+                <label for="confirmation">Xác nhận mật khẩu mới</label>
+                <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required>
+                <button type="submit">Lưu mật khẩu</button>
+                <p id="password-result" role="status"></p>
+            </form>
+        </details>
         <button id="logout" type="button">Đăng xuất</button>
     </section>
     <p id="message" role="alert"></p>
@@ -41,10 +54,15 @@
     const login = document.querySelector('#login');
     const home = document.querySelector('#home');
     const message = document.querySelector('#message');
+    const passwordForm = document.querySelector('#change-password');
+    const passwordResult = document.querySelector('#password-result');
     function showLogin() {
         sessionStorage.removeItem('role');
         login.hidden = false;
         home.hidden = true;
+        passwordForm.reset();
+        passwordResult.textContent = '';
+        passwordForm.closest('details').open = false;
     }
     function showHome(data) {
         sessionStorage.setItem('role', data.role);
@@ -56,7 +74,11 @@
     async function request(path, options = {}) {
         const response = await fetch('/api' + path, { credentials: 'same-origin', ...options });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        if (!response.ok) {
+            const error = new Error(data.message || `HTTP ${response.status}`);
+            error.status = response.status;
+            throw error;
+        }
         return data;
     }
     login.addEventListener('submit', async (event) => {
@@ -73,6 +95,29 @@
             showHome(result.data);
         } catch (error) { message.textContent = error.message; }
         finally { button.disabled = false; }
+    });
+    passwordForm.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = passwordForm.querySelector('button');
+        button.disabled = true;
+        passwordResult.textContent = '';
+        try {
+            const result = await request('/auth/change-password', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.fromEntries(new FormData(passwordForm)))
+            });
+            passwordForm.reset();
+            passwordResult.textContent = result.message;
+        } catch (error) {
+            if (error.status === 401) {
+                showLogin();
+                message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
+            } else {
+                passwordResult.textContent = error.message;
+            }
+        } finally {
+            button.disabled = false;
+        }
     });
     document.querySelector('#logout').addEventListener('click', async () => {
         try {

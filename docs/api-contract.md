@@ -23,6 +23,11 @@
 | POST | /auth/register | Register account | Public | US-15 |
 | POST | /auth/change-password | Change password | Authenticated | US-02 |
 
+For US-02, send `old_password`, `new_password`, and `confirmation` as JSON strings.
+The endpoint uses the active session cookie. It returns `200` after saving the
+new bcrypt hash, `400` for invalid input or an incorrect current password, and
+`401` when the session is missing or expired.
+
 ## 3. Household and Residents
 
 | Method | Endpoint | Description | Access | User Story |

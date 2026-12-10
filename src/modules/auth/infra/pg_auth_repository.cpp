@@ -104,6 +104,13 @@ public:
             account_id.value_or(0), std::string{username}, std::string{result}, epoch(now));
     }
 
+    void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint now) override
+    {
+        tx_.exec("UPDATE accounts SET password_hash=$2, updated_at=to_timestamp($3::float8), "
+                 "version=version+1 WHERE id=$1",
+                 pqxx::params{account_id, std::string{hash}, epoch(now)});
+    }
+
     std::string createSession(std::int64_t account_id, TimePoint now) override
     {
         const auto rows = tx_.exec_params(

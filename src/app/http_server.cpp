@@ -150,6 +150,32 @@ int main()
         }
     });
 
+    CROW_ROUTE(app, "/api/auth/change-password").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                if (request.body.size() > 4096 ||
+                    !request.get_header_value("Content-Type").starts_with("application/json")) {
+                    return jsonResponse(400, "Yêu cầu đổi mật khẩu không hợp lệ.");
+                }
+                const auto body = crow::json::load(request.body);
+                if (!body || body.t() != crow::json::type::Object) {
+                    return jsonResponse(400, "Yêu cầu đổi mật khẩu không hợp lệ.");
+                }
+                for (const auto* field : {"old_password", "new_password", "confirmation"}) {
+                    if (!body.has(field) || body[field].t() != crow::json::type::String) {
+                        return jsonResponse(400, "Vui lòng nhập đủ thông tin đổi mật khẩu.");
+                    }
+                }
+                const auto result = auth.changePassword(sessionToken(request),
+                    std::string(body["old_password"].s()), std::string(body["new_password"].s()),
+                    std::string(body["confirmation"].s()));
+                return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
+
     CROW_ROUTE(app, "/api/auth/logout").methods(crow::HTTPMethod::POST)(
         [&auth](const crow::request& request) {
             try {
