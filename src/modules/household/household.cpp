@@ -568,6 +568,12 @@ Result HouseholdService::handleResidentLifecycleExit(
     if (!auth.success) {
         return auth;
     }
+    if (event_type == ResidentLifecycleEventType::kMoveOut &&
+    trimCopy(destination_address).empty()) {
+    return Result::fail(
+        "Vui long nhap noi chuyen den.",
+        ErrorCode::kInvalidInput);
+}
 
     std::string ev_date_clean = trimCopy(event_date_str);
     auto ev_date = parseIsoDate(ev_date_clean);
@@ -688,21 +694,25 @@ Result HouseholdService::handleResidentLifecycleExit(
     return Result::ok("Ghi nhan bien dong nhan khau thanh cong.");
 }
 
-Result HouseholdService::recordResidentMoveOut(std::string_view session_token,
-                                               std::uint64_t resident_id,
-                                               std::string_view move_out_date,
-                                               std::string_view destination_address,
-                                               std::optional<std::uint64_t> new_head_resident_id,
-                                               TimePoint now)
+Result HouseholdService::recordResidentMoveOut(
+    std::string_view session_token,
+    std::uint64_t resident_id,
+    std::string_view move_out_date,
+    std::string_view destination_address,
+    std::optional<std::uint64_t> new_head_resident_id,
+    TimePoint now)
 {
-    if (trimCopy(destination_address).empty()) {
-        return Result::fail("Vui long nhap noi chuyen den.", ErrorCode::kInvalidInput);
-    }
     return handleResidentLifecycleExit(
-        session_token, resident_id, ResidentStatus::kMovedOut, ResidentLifecycleEventType::kMoveOut,
-        move_out_date, destination_address, std::nullopt, new_head_resident_id, now);
+        session_token,
+        resident_id,
+        ResidentStatus::kMovedOut,
+        ResidentLifecycleEventType::kMoveOut,
+        move_out_date,
+        destination_address,
+        std::nullopt,
+        new_head_resident_id,
+        now);
 }
-
 Result HouseholdService::recordResidentDeath(std::string_view session_token,
                                              std::uint64_t resident_id, std::string_view death_date,
                                              const YmdDate& current_date,
