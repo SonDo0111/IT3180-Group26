@@ -40,6 +40,10 @@ public:
     findTemporaryResidenciesByResident(std::uint64_t resident_id) const override;
     std::vector<TemporaryResidencyRecord> findAllTemporaryResidencies() const override;
 
+    std::uint64_t addResidentLifecycleEvent(ResidentLifecycleEventRecord event) override;
+    std::vector<ResidentLifecycleEventRecord>
+    findResidentLifecycleEventsByResident(std::uint64_t resident_id) const override;
+
 private:
     std::unordered_map<std::string, Household> households_{};
     std::vector<std::string> insertion_order_{};
@@ -50,6 +54,8 @@ private:
     std::uint64_t next_resident_id_{1};
     std::uint64_t next_notice_id_{1};
     std::uint64_t next_temp_record_id_{1};
+    std::vector<ResidentLifecycleEventRecord> lifecycle_events_{};
+    std::uint64_t next_event_id_{1};
 };
 
 } // namespace it3180

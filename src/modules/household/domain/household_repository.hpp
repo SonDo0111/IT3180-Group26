@@ -46,6 +46,11 @@ public:
     virtual std::vector<TemporaryResidencyRecord>
     findTemporaryResidenciesByResident(std::uint64_t resident_id) const = 0;
     virtual std::vector<TemporaryResidencyRecord> findAllTemporaryResidencies() const = 0;
+
+    // Resident lifecycle events (US-17: Birth, Move-out, Death)
+    virtual std::uint64_t addResidentLifecycleEvent(ResidentLifecycleEventRecord event) = 0;
+    virtual std::vector<ResidentLifecycleEventRecord>
+    findResidentLifecycleEventsByResident(std::uint64_t resident_id) const = 0;
 };
 
 } // namespace it3180

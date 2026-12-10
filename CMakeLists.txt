@@ -109,3 +109,10 @@ if(IT3180_BUILD_SERVER)
     target_link_libraries(bcrypt_unit_tests PRIVATE apartment_auth_infra)
     add_test(NAME US01_Bcrypt_UnitTests COMMAND bcrypt_unit_tests)
 endif()
+
+add_executable(us17_unit_tests
+    tests/unit/test_us17_resident_lifecycle.cpp
+)
+target_link_libraries(us17_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US17_ResidentLifecycle_UnitTests COMMAND us17_unit_tests)

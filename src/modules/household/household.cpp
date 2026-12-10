@@ -290,10 +290,11 @@ Result HouseholdService::addResident(std::string_view session_token,
         }
     }
 
-    // US-04 Scenario 6: Only one head of household ("Chu ho") per household
+    // US-04 Scenario 6: Only one residing head of household ("Chu ho") per household
     if (isHeadRelation(relation)) {
         for (const Resident& existing : hh_opt->residents) {
-            if (isHeadRelation(existing.relation_to_head)) {
+            if (existing.status == ResidentStatus::kResiding &&
+                isHeadRelation(existing.relation_to_head)) {
                 return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.",
                                     ErrorCode::kConflict);
             }
@@ -364,7 +365,8 @@ Result HouseholdService::updateResident(std::string_view session_token, std::uin
     if (isHeadRelation(relation)) {
         auto residents = repository_.findResidentsByApartment(existing_res_opt->apartment_code);
         for (const Resident& other : residents) {
-            if (other.resident_id != resident_id && isHeadRelation(other.relation_to_head)) {
+            if (other.resident_id != resident_id && other.status == ResidentStatus::kResiding &&
+                isHeadRelation(other.relation_to_head)) {
                 return Result::fail("Canh bao: Moi ho gia dinh chi co mot Chu ho.",
                                     ErrorCode::kConflict);
             }
@@ -394,6 +396,367 @@ Result HouseholdService::removeResident(std::string_view session_token, std::uin
         return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
     }
     return Result::ok("Xoa nhan khau thanh cong.");
+}
+
+Result HouseholdService::getHouseholdDetailsAuthorized(std::string_view session_token,
+                                                       std::string_view apartment_code,
+                                                       std::optional<Household>& out_household,
+                                                       TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    out_household = repository_.findHouseholdByCode(apt);
+    if (!out_household.has_value()) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    return Result::ok();
+}
+
+Result HouseholdService::listHouseholdsAuthorized(std::string_view session_token,
+                                                  std::vector<Household>& out_households,
+                                                  TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    out_households = repository_.findAllHouseholds();
+    return Result::ok();
+}
+
+Result HouseholdService::getChangeHistoryAuthorized(std::string_view session_token,
+                                                    std::string_view apartment_code,
+                                                    std::vector<HouseholdChangeLog>& out_history,
+                                                    TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageHousehold, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    if (!repository_.existsHousehold(apt)) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    out_history = repository_.findChangeLogsByApartment(apt);
+    return Result::ok();
+}
+
+Result HouseholdService::listResidentsAuthorized(std::string_view session_token,
+                                                 std::string_view apartment_code,
+                                                 std::vector<Resident>& out_residents,
+                                                 TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    if (!repository_.existsHousehold(apt)) {
+        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
+                            ErrorCode::kNotFound);
+    }
+    out_residents = getResidingResidents(apt);
+    return Result::ok();
+}
+
+std::optional<Household>
+HouseholdService::getHouseholdDetails(std::string_view apartment_code) const
+{
+    return repository_.findHouseholdByCode(trimCopy(apartment_code));
+}
+
+std::vector<Household> HouseholdService::listHouseholds() const
+{
+    return repository_.findAllHouseholds();
+}
+
+std::vector<HouseholdChangeLog>
+HouseholdService::getChangeHistory(std::string_view apartment_code) const
+{
+    return repository_.findChangeLogsByApartment(trimCopy(apartment_code));
+}
+
+std::vector<FeeNoticeSnapshot>
+HouseholdService::getFeeNotices(std::string_view apartment_code) const
+{
+    return repository_.findFeeNoticesByApartment(trimCopy(apartment_code));
+}
+
+Result HouseholdService::recordNewbornBirth(std::string_view session_token,
+                                            std::string_view apartment_code,
+                                            const NewbornInput& input, const YmdDate& current_date,
+                                            TimePoint now)
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    std::string apt = trimCopy(apartment_code);
+    if (!repository_.existsHousehold(apt)) {
+        return Result::fail("Ho gia dinh khong ton tai.", ErrorCode::kNotFound);
+    }
+
+    std::string name = trimCopy(input.full_name);
+    std::string bdate_str = trimCopy(input.birth_date);
+    std::string gender = trimCopy(input.gender);
+    std::string relation = trimCopy(input.relation_to_head);
+
+    if (name.empty() || bdate_str.empty() || gender.empty() || relation.empty()) {
+        return Result::fail("Vui long nhap day du ho ten, ngay sinh, gioi tinh va quan he voi chu "
+                            "ho khi khai sinh.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    if (isHeadRelation(relation)) {
+        return Result::fail("Tre moi sinh khong the co quan he la Chu ho.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    auto parsed_bdate = parseIsoDate(bdate_str);
+    if (!parsed_bdate.has_value() || parsed_bdate.value() > current_date) {
+        return Result::fail("Ngay sinh khong hop le hoac nam sau ngay hien tai.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    // US-17 Scenario 3: Newborn added with empty CCCD
+    Resident newborn{};
+    newborn.apartment_code = apt;
+    newborn.full_name = name;
+    newborn.birth_date = bdate_str;
+    newborn.gender = gender;
+    newborn.relation_to_head = relation;
+    newborn.cccd = "";
+    newborn.status = ResidentStatus::kResiding;
+
+    std::uint64_t new_id = repository_.addResident(apt, std::move(newborn));
+
+    std::string actor = "system";
+    auto sess = auth_service_.getSessionInfo(session_token);
+    if (sess.has_value()) {
+        actor = sess->username;
+    }
+
+    ResidentLifecycleEventRecord ev{};
+    ev.resident_id = new_id;
+    ev.apartment_code = apt;
+    ev.event_type = ResidentLifecycleEventType::kBirth;
+    ev.event_date = bdate_str;
+    ev.note = "Ghi nhan khai sinh: " + name;
+    ev.recorded_by = actor;
+    repository_.addResidentLifecycleEvent(std::move(ev));
+
+    return Result::ok("Ghi nhan khai sinh thanh cong.");
+}
+
+Result HouseholdService::handleResidentLifecycleExit(
+    std::string_view session_token, std::uint64_t resident_id, ResidentStatus target_status,
+    ResidentLifecycleEventType event_type, std::string_view event_date_str,
+    std::string_view destination_address, std::optional<YmdDate> max_allowed_date,
+    std::optional<std::uint64_t> new_head_resident_id, TimePoint now)
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+    if (event_type == ResidentLifecycleEventType::kMoveOut &&
+    trimCopy(destination_address).empty()) {
+    return Result::fail(
+        "Vui long nhap noi chuyen den.",
+        ErrorCode::kInvalidInput);
+}
+
+    std::string ev_date_clean = trimCopy(event_date_str);
+    auto ev_date = parseIsoDate(ev_date_clean);
+    if (!ev_date.has_value()) {
+        return Result::fail("Ngay bien dong khong hop le (YYYY-MM-DD).", ErrorCode::kInvalidInput);
+    }
+
+    // US-17 Scenario 2: Death date cannot be after current date
+    if (max_allowed_date.has_value() && ev_date.value() > max_allowed_date.value()) {
+        return Result::fail("Ngay mat khong duoc nam sau ngay hien tai.", ErrorCode::kInvalidInput);
+    }
+
+    auto res_opt = repository_.findResidentById(resident_id);
+    if (!res_opt.has_value()) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+
+    Resident res = res_opt.value();
+    if (res.status != ResidentStatus::kResiding) {
+        return Result::fail("Nhan khau khong o trang thai dang cu tru.", ErrorCode::kConflict);
+    }
+
+    auto hh_opt = repository_.findHouseholdByCode(res.apartment_code);
+    if (!hh_opt.has_value()) {
+        return Result::fail("Khong tim thay ho gia dinh.", ErrorCode::kNotFound);
+    }
+    Household hh = hh_opt.value();
+
+    // US-17 Scenario 4: Event date cannot be earlier than birth date or household move_in_date
+    auto bdate = parseIsoDate(res.birth_date);
+    auto move_in = parseIsoDate(hh.move_in_date);
+    if (bdate.has_value() && ev_date.value() < bdate.value()) {
+        return Result::fail("Ngay chuyen di hoac ngay mat khong duoc som hon ngay sinh cua nhan "
+                            "khau.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (move_in.has_value() && ev_date.value() < move_in.value()) {
+        return Result::fail("Ngay chuyen di hoac ngay mat khong duoc som hon ngay bat dau cu tru "
+                            "cua ho.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    // US-17 Scenario 5: Validate the new household head.
+    std::optional<Resident> chosen_head;
+
+    if (isHeadRelation(res.relation_to_head)) {
+        std::vector<Resident> remaining_residing;
+
+        for (const Resident& other : hh.residents) {
+            if (other.resident_id != resident_id && other.status == ResidentStatus::kResiding) {
+                remaining_residing.push_back(other);
+            }
+        }
+
+        if (!remaining_residing.empty()) {
+            if (!new_head_resident_id.has_value()) {
+                return Result::fail("Chu ho chuyen di hoac qua doi khi ho con nhan khau khac: "
+                                    "Vui long chi dinh chu ho moi truoc khi hoan tat.",
+                                    ErrorCode::kConflict);
+            }
+
+            for (const Resident& candidate : remaining_residing) {
+                if (candidate.resident_id == new_head_resident_id.value()) {
+                    chosen_head = candidate;
+                    break;
+                }
+            }
+
+            if (!chosen_head.has_value()) {
+                return Result::fail("Nhan khau duoc chi dinh lam chu ho moi khong hop le "
+                                    "hoac khong thuoc ho.",
+                                    ErrorCode::kInvalidInput);
+            }
+        }
+    }
+
+    // Update the old resident before assigning a new head.
+    res.status = target_status;
+
+    if (!repository_.updateResident(res)) {
+        return Result::fail("Khong the cap nhat trang thai nhan khau.", ErrorCode::kInternalError);
+    }
+
+    // Assign the new household head.
+    if (chosen_head.has_value()) {
+        chosen_head->relation_to_head = "Chu ho";
+
+        if (!repository_.updateResident(chosen_head.value())) {
+            return Result::fail("Khong the cap nhat chu ho moi.", ErrorCode::kInternalError);
+        }
+
+        hh.head_name = chosen_head->full_name;
+
+        if (!repository_.updateHousehold(hh)) {
+            return Result::fail("Khong the cap nhat ho gia dinh.", ErrorCode::kInternalError);
+        }
+    }
+
+    std::string actor = "system";
+    auto sess = auth_service_.getSessionInfo(session_token);
+    if (sess.has_value()) {
+        actor = sess->username;
+    }
+
+    std::string dest_clean = trimCopy(destination_address);
+    ResidentLifecycleEventRecord ev{};
+    ev.resident_id = resident_id;
+    ev.apartment_code = res.apartment_code;
+    ev.event_type = event_type;
+    ev.event_date = ev_date_clean;
+    ev.destination_address = dest_clean;
+    ev.note = (event_type == ResidentLifecycleEventType::kMoveOut)
+                  ? ("Chuyen di den: " + dest_clean)
+                  : "Ghi nhan qua doi";
+    ev.recorded_by = actor;
+    repository_.addResidentLifecycleEvent(std::move(ev));
+
+    return Result::ok("Ghi nhan bien dong nhan khau thanh cong.");
+}
+
+Result HouseholdService::recordResidentMoveOut(
+    std::string_view session_token,
+    std::uint64_t resident_id,
+    std::string_view move_out_date,
+    std::string_view destination_address,
+    std::optional<std::uint64_t> new_head_resident_id,
+    TimePoint now)
+{
+    return handleResidentLifecycleExit(
+        session_token,
+        resident_id,
+        ResidentStatus::kMovedOut,
+        ResidentLifecycleEventType::kMoveOut,
+        move_out_date,
+        destination_address,
+        std::nullopt,
+        new_head_resident_id,
+        now);
+}
+Result HouseholdService::recordResidentDeath(std::string_view session_token,
+                                             std::uint64_t resident_id, std::string_view death_date,
+                                             const YmdDate& current_date,
+                                             std::optional<std::uint64_t> new_head_resident_id,
+                                             TimePoint now)
+{
+    return handleResidentLifecycleExit(session_token, resident_id, ResidentStatus::kDeceased,
+                                       ResidentLifecycleEventType::kDeath, death_date, "",
+                                       current_date, new_head_resident_id, now);
+}
+
+Result HouseholdService::getResidentLifecycleEventsAuthorized(
+    std::string_view session_token, std::uint64_t resident_id,
+    std::vector<ResidentLifecycleEventRecord>& out_events, TimePoint now) const
+{
+    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
+    if (!auth.success) {
+        return auth;
+    }
+
+    if (!repository_.findResidentById(resident_id).has_value()) {
+        return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+
+    out_events = repository_.findResidentLifecycleEventsByResident(resident_id);
+    return Result::ok();
+}
+
+std::vector<Resident> HouseholdService::getResidingResidents(std::string_view apartment_code) const
+{
+    std::vector<Resident> result;
+    auto all_residents = repository_.findResidentsByApartment(trimCopy(apartment_code));
+    for (const Resident& res : all_residents) {
+        if (res.status == ResidentStatus::kResiding) {
+            result.push_back(res);
+        }
+    }
+    return result;
+}
+
+std::vector<ResidentLifecycleEventRecord>
+HouseholdService::getResidentLifecycleEvents(std::uint64_t resident_id) const
+{
+    return repository_.findResidentLifecycleEventsByResident(resident_id);
 }
 
 Result HouseholdService::recordTemporaryResidency(std::string_view session_token,
@@ -487,99 +850,6 @@ Result HouseholdService::recordTemporaryResidency(std::string_view session_token
 
     repository_.addTemporaryResidency(std::move(rec));
     return Result::ok("Ghi nhan bien dong tam tru / tam vang thanh cong.");
-}
-
-Result HouseholdService::getHouseholdDetailsAuthorized(std::string_view session_token,
-                                                       std::string_view apartment_code,
-                                                       std::optional<Household>& out_household,
-                                                       TimePoint now) const
-{
-    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
-    if (!auth.success) {
-        return auth;
-    }
-
-    std::string apt = trimCopy(apartment_code);
-    out_household = repository_.findHouseholdByCode(apt);
-    if (!out_household.has_value()) {
-        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
-                            ErrorCode::kNotFound);
-    }
-    return Result::ok();
-}
-
-Result HouseholdService::listHouseholdsAuthorized(std::string_view session_token,
-                                                  std::vector<Household>& out_households,
-                                                  TimePoint now) const
-{
-    Result auth = auth_service_.authorizeAction(session_token, Permission::ViewHousehold, now);
-    if (!auth.success) {
-        return auth;
-    }
-
-    out_households = repository_.findAllHouseholds();
-    return Result::ok();
-}
-
-Result HouseholdService::getChangeHistoryAuthorized(std::string_view session_token,
-                                                    std::string_view apartment_code,
-                                                    std::vector<HouseholdChangeLog>& out_history,
-                                                    TimePoint now) const
-{
-    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageHousehold, now);
-    if (!auth.success) {
-        return auth;
-    }
-
-    std::string apt = trimCopy(apartment_code);
-    if (!repository_.existsHousehold(apt)) {
-        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
-                            ErrorCode::kNotFound);
-    }
-    out_history = repository_.findChangeLogsByApartment(apt);
-    return Result::ok();
-}
-
-Result HouseholdService::listResidentsAuthorized(std::string_view session_token,
-                                                 std::string_view apartment_code,
-                                                 std::vector<Resident>& out_residents,
-                                                 TimePoint now) const
-{
-    Result auth = auth_service_.authorizeAction(session_token, Permission::ManageResident, now);
-    if (!auth.success) {
-        return auth;
-    }
-
-    std::string apt = trimCopy(apartment_code);
-    if (!repository_.existsHousehold(apt)) {
-        return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
-                            ErrorCode::kNotFound);
-    }
-    out_residents = repository_.findResidentsByApartment(apt);
-    return Result::ok();
-}
-
-std::optional<Household>
-HouseholdService::getHouseholdDetails(std::string_view apartment_code) const
-{
-    return repository_.findHouseholdByCode(trimCopy(apartment_code));
-}
-
-std::vector<Household> HouseholdService::listHouseholds() const
-{
-    return repository_.findAllHouseholds();
-}
-
-std::vector<HouseholdChangeLog>
-HouseholdService::getChangeHistory(std::string_view apartment_code) const
-{
-    return repository_.findChangeLogsByApartment(trimCopy(apartment_code));
-}
-
-std::vector<FeeNoticeSnapshot>
-HouseholdService::getFeeNotices(std::string_view apartment_code) const
-{
-    return repository_.findFeeNoticesByApartment(trimCopy(apartment_code));
 }
 
 Result HouseholdService::getTemporaryResidencyHistoryAuthorized(
