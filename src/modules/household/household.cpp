@@ -464,7 +464,7 @@ Result HouseholdService::listResidentsAuthorized(std::string_view session_token,
         return Result::fail("Khong tim thay ho gia dinh voi so can ho " + apt + ".",
                             ErrorCode::kNotFound);
     }
-    out_residents = repository_.findResidentsByApartment(apt);
+    out_residents = getResidingResidents(apt);
     return Result::ok();
 }
 
