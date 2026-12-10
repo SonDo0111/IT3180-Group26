@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Kiểm thử bằng CSDL tạm bên trong PostgreSQL của Docker Compose local.
+set -euo pipefail
+server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server}
+port=${BLUEMOON_TEST_PORT:-18082}
+db=bluemoon_us10_test_$$
+work=$(mktemp -d)
+server_pid=
+db_created=no
+cleanup() {
+    if [[ -n "$server_pid" ]]; then
+        kill "$server_pid" 2>/dev/null || true
+        wait "$server_pid" 2>/dev/null || true
+    fi
+    if [[ "$db_created" == yes ]]; then
+        docker compose exec -T postgres dropdb -U app_user "$db" >/dev/null
+    fi
+    rm -f -- "$work"/{server.log,body,admin,treasurer}
+    rmdir -- "$work"
+}
+trap cleanup EXIT
+docker compose exec -T postgres createdb -U app_user "$db"
+db_created=yes
+sql() { docker compose exec -T postgres psql -qAt -v ON_ERROR_STOP=1 -U app_user -d "$db" "$@"; }
+for migration in db/migrations/*.up.sql; do sql < "$migration"; done
+sql < db/seed/001_seed_accounts.sql >/dev/null
+sql <<'SQL'
+INSERT INTO households(apartment_code,floor,area_m2,head_name,phone_number,move_in_date)
+VALUES ('0601',6,75,'Hộ kiểm thử','0900000001','2026-10-01');
+SQL
+BLUEMOON_PORT="$port" DATABASE_URL="postgres://app_user:dev_only_secret@127.0.0.1:5432/$db?sslmode=disable" \
+    "$server" > "$work/server.log" 2>&1 &
+server_pid=$!
+root="http://127.0.0.1:$port/api"
+for attempt in {1..40}; do
+    if ! kill -0 "$server_pid" 2>/dev/null; then cat "$work/server.log"; exit 1; fi
+    if curl -fsS "$root/health" >/dev/null 2>&1; then break; fi
+    sleep 0.2
+done
+
+request() {
+    local expected=$1 actual
+    shift
+    actual=$(curl -sS -w '%{http_code}' -o "$work/body" "$@")
+    if [[ "$actual" != "$expected" ]]; then
+        printf 'Expected HTTP %s, got %s\n' "$expected" "$actual" >&2
+        cat "$work/body" >&2
+        exit 1
+    fi
+}
+json() { python3 -c "$1" "$work/body"; }
+header='Content-Type: application/json'
+request 200 -c "$work/admin" -H "$header" -d '{"username":"admin","password":"Admin@123"}' "$root/auth/login"
+request 200 -c "$work/treasurer" -H "$header" -d '{"username":"thuquy01","password":"Thuquy@123"}' "$root/auth/login"
+generate() {
+    request 200 -b "$work/treasurer" -H "$header" -d "{\"period\":\"$1\"}" "$root/invoices/generate"
+    request 200 -b "$work/admin" "$root/invoices?period=$1"
+}
+record() {
+    local expected=$1 invoice=$2 amount=$3 key=$4 confirm=${5:-false} account=${6:-treasurer}
+    request "$expected" -b "$work/$account" -H "$header" \
+        -d "{\"amount_vnd\":$amount,\"request_id\":\"10000000-0000-4000-8000-$(printf '%012d' "$key")\",\"confirm_excess\":$confirm}" \
+        "$root/invoices/$invoice/payments"
+}
+detail() { request 200 -b "$work/admin" "$root/invoices/$1"; }
+receipt_id() { json 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["receipt_id"])'; }
+assert_balance() {
+    local paid=$1 credit=$2 remaining=$3 status=$4
+    json "import json,sys; x=json.load(open(sys.argv[1]))['data']; assert (x['paid_vnd'],x['credit_vnd'],x['outstanding_vnd'],x['status']) == ($paid,$credit,$remaining,'$status'),x"
+}
+generate 2026-10
+oct=$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"][0]["id"])')
+record 403 "$oct" 100 1 false admin
+record 400 "$oct" 0 1
+record 400 "$oct" -1 1
+record 400 "$oct" 2.5 1
+record 400 "$oct" '"123"' 1
+record 201 "$oct" 500000 2
+partial=$(receipt_id)
+detail "$oct"
+assert_balance 500000 0 475000 PARTIAL
+record 201 "$oct" 475000 3
+second=$(receipt_id)
+test "$partial" != "$second"
+detail "$oct"
+assert_balance 975000 0 0 PAID
+request 200 -b "$work/admin" "$root/invoices/$oct/payments"
+json 'import json,sys; assert len(json.load(open(sys.argv[1]))["data"]) == 2'
+request 403 -b "$work/admin" -H "$header" -d '{"reason":"Nhập sai"}' "$root/receipts/$second/void"
+request 400 -b "$work/treasurer" -H "$header" -d '{"reason":" "}' "$root/receipts/$second/void"
+request 200 -b "$work/treasurer" -H "$header" -d '{"reason":"Nhập sai"}' "$root/receipts/$second/void"
+detail "$oct"
+assert_balance 500000 0 475000 PARTIAL
+record 409 "$oct" 675000 4
+json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["excess_vnd"] == 200000'
+record 201 "$oct" 675000 4 true
+overpay=$(receipt_id)
+record 201 "$oct" 675000 4 true
+test "$(receipt_id)" = "$overpay"
+request 200 -b "$work/admin" "$root/receipts/$overpay"
+json 'import json,sys; x=json.load(open(sys.argv[1]))["data"]; assert x["amount_vnd"] == 675000 and x["recorded_by"]=="thuquy01" and x["excess_vnd"]==200000 and len(x["lines"])==2'
+test "$(sql -c "SELECT credit_balance_vnd FROM households WHERE apartment_code='0601'")" = 200000
+generate 2026-11
+nov=$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"][0]["id"])')
+detail "$nov"
+assert_balance 0 200000 775000 PARTIAL
+test "$(sql -c "SELECT credit_balance_vnd FROM households WHERE apartment_code='0601'")" = 0
+request 200 -b "$work/treasurer" -H "$header" -d '{"reason":"Biên lai thu dư bị sai"}' "$root/receipts/$overpay/void"
+detail "$nov"
+assert_balance 0 0 975000 UNPAID
+detail "$oct"
+assert_balance 500000 0 475000 PARTIAL
+request 200 -b "$work/admin" "$root/households/0601/payments"
+json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert len(d)==3 and sum(x["status"]=="VOIDED" for x in d)==2'
+echo '[PASS] US-10 partial payment, receipts, overpayment, credit allocation, cancellation and household history'

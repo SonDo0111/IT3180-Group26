@@ -47,6 +47,19 @@ From a second terminal at the repository root:
 bash tests/integration/test_us01_http.sh
 ```
 
+## Kiểm thử tích hợp thu phí (US-10)
+
+Sau khi build `apartment_server` và bật PostgreSQL của Docker Compose, chạy từ
+thư mục repo trên WSL:
+
+```sh
+bash tests/integration/test_us10_http.sh "$HOME/build/it3180-server/apartment_server"
+```
+
+Script cần `curl` và `python3`. Nó chạy các migration và nạp tài khoản mẫu vào
+một cơ sở dữ liệu tạm, khởi động server tại cổng 18082 rồi dọn cơ sở dữ liệu sau
+khi chạy. Có thể chọn cổng khác qua `BLUEMOON_TEST_PORT`.
+
 The standard CMake build remains available without Crow or libpqxx.
 
 ## API additions for review

@@ -7,6 +7,7 @@
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 
 #include <crow.h>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -87,6 +88,15 @@ int main()
     if (!database_url || *database_url == '\0') {
         std::cerr << "Set DATABASE_URL before starting the server.\n";
         return 1;
+    }
+    unsigned int port = 8080;
+    if (const char* configured_port = std::getenv("BLUEMOON_PORT")) {
+        const std::string_view value(configured_port);
+        const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), port);
+        if (error != std::errc{} || end != value.data() + value.size() || port == 0 || port > 65535) {
+            std::cerr << "BLUEMOON_PORT must be between 1 and 65535.\n";
+            return 1;
+        }
     }
 
     PgAuthRepository repository(database_url);
@@ -176,6 +186,6 @@ int main()
         });
 
     // Local development only. Use HTTPS and Secure cookies before deployment.
-    std::cout << "BlueMoon: http://localhost:8080\n";
-    app.bindaddr("127.0.0.1").port(8080).run();
+    std::cout << "BlueMoon: http://localhost:" << port << '\n';
+    app.bindaddr("127.0.0.1").port(static_cast<std::uint16_t>(port)).run();
 }
