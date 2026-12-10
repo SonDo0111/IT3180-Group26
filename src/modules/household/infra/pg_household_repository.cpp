@@ -9,10 +9,10 @@ constexpr auto kHousehold = "apartment_code,floor,area_m2,head_name,phone_number
     "to_char(move_in_date,'YYYY-MM-DD'),status";
 constexpr auto kResident = "r.id,r.apartment_code,r.full_name,to_char(r.birth_date,'YYYY-MM-DD'),"
     "r.gender,r.relation_to_head,coalesce(r.cccd,''),r.status";
-constexpr auto kTemporary = "SELECT t.id,t.resident_id,r.apartment_code,t.record_type,"
+constexpr auto kTemporary = "SELECT t.id,t.resident_id,t.apartment_code,t.record_type,"
     "to_char(t.start_date,'YYYY-MM-DD'),to_char(t.end_date,'YYYY-MM-DD'),t.reason,"
     "coalesce(t.permanent_address,''),coalesce(t.destination_address,''),t.recorded_by"
-    " FROM temporary_residency_records t JOIN residents r ON r.id=t.resident_id";
+    " FROM temporary_residency_records t";
 
 const char* residentStatus(ResidentStatus status)
 {
@@ -95,6 +95,37 @@ PgHouseholdRepository::PgHouseholdRepository(const std::string& database_url, bo
 }
 
 void PgHouseholdRepository::commit() { transaction_.commit(); }
+
+std::int64_t PgHouseholdRepository::outstandingDebt(std::string_view apartment) const
+{
+    return transaction_.exec("SELECT coalesce(sum(outstanding_vnd),0) FROM invoice_balances "
+        "WHERE apartment_code=$1", pqxx::params{std::string{apartment}})[0][0].as<std::int64_t>();
+}
+
+void PgHouseholdRepository::endOccupancy(std::string_view apartment, std::string_view date)
+{
+    transaction_.exec("UPDATE households SET status='MOVED_OUT',move_out_date=$2::date,"
+        "updated_at=clock_timestamp() WHERE apartment_code=$1",
+        pqxx::params{std::string{apartment}, std::string{date}});
+}
+
+void PgHouseholdRepository::transferResident(std::uint64_t id, std::string_view apartment,
+                                             std::string_view relation)
+{
+    transaction_.exec("UPDATE residents SET apartment_code=$2,relation_to_head=$3,"
+        "updated_at=clock_timestamp() WHERE id=$1",
+        pqxx::params{id, std::string{apartment}, std::string{relation}});
+}
+
+void PgHouseholdRepository::recordTransfer(std::uint64_t id, std::string_view source,
+                                           std::string_view target, std::string_view date,
+                                           std::string_view actor)
+{
+    transaction_.exec("INSERT INTO resident_household_transfers"
+        "(resident_id,source_apartment,target_apartment,transfer_date,recorded_by)"
+        " VALUES($1,$2,$3,$4::date,$5)",
+        pqxx::params{id,std::string{source},std::string{target},std::string{date},std::string{actor}});
+}
 
 bool PgHouseholdRepository::existsHousehold(std::string_view apartment) const
 {

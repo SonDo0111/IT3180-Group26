@@ -98,9 +98,11 @@ Result PgInvoiceRepository::generate(std::string_view period, std::string_view a
         ), occupants AS MATERIALIZED (
             SELECT h.apartment_code, h.area_m2, b.start_day,
                 b.end_day - b.start_day AS period_days,
-                b.end_day - GREATEST(h.move_in_date, b.start_day) AS occupied_days
+                LEAST(b.end_day, coalesce(h.move_out_date + 1, b.end_day))
+                    - GREATEST(h.move_in_date, b.start_day) AS occupied_days
             FROM households h CROSS JOIN bounds b
-            WHERE h.status='ACTIVE' AND h.move_in_date < b.end_day
+            WHERE h.move_in_date < b.end_day AND
+                (h.status='ACTIVE' OR h.move_out_date >= b.start_day)
             ORDER BY h.apartment_code FOR UPDATE OF h
         ), existing AS (
             SELECT count(*) AS count FROM invoices i JOIN occupants o

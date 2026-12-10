@@ -52,10 +52,14 @@ migration 007 before using these endpoints.
 | GET | /residents/{id}/events | View resident events | BQT | US-05, US-17 |
 | POST | /residents/{id}/events | Record residency change, move-out or death | BQT | US-05, US-17 |
 | POST | /households/{code}/births | Record newborn resident | BQT | US-17 |
+| POST | /households/{code}/move-out | Ghi nhận hộ chuyển đi | BQT | US-18 |
+| POST | /households/{code}/split | Tách nhân khẩu sang căn hộ mới | BQT | US-18 |
 
 - `GET /households` nhận `q` để tìm theo số căn hoặc tên chủ hộ không dấu, và `status` nhận `ACTIVE` hoặc `MOVED_OUT`.
 - `GET /households/{code}/residents` mặc định chỉ trả nhân khẩu đang cư trú. Thêm `include_inactive=1` để xem cả nhân khẩu đã chuyển đi hoặc qua đời.
 - `POST /residents/{id}/events` nhận `type`: `TEMPORARY_STAY`, `TEMPORARY_ABSENCE`, `MOVE_OUT` hoặc `DEATH`. Khi chủ hộ chuyển đi hoặc qua đời và hộ còn người cư trú, gửi `new_head_resident_id`.
+- Hộ chuyển đi nhận `move_out_date`, `reason`. Nếu có công nợ, API trả 409 kèm `data.outstanding_vnd` để BQT xác nhận lại bằng `confirmed_debt_vnd`. Khi lập thông báo lần đầu, ngày chuyển đi được tính vào số ngày cư trú.
+- Tách hộ nhận thông tin căn mới, `resident_ids`, `new_head_resident_id` và `remaining_head_resident_id` khi chủ hộ cũ chuyển sang căn mới. Công nợ và lịch sử đóng phí ở lại căn ban đầu.
 
 ## 4. Fee Management
 

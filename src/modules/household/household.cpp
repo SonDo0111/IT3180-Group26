@@ -165,6 +165,9 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
         return Result::fail("Khong tim thay ho gia dinh voi so can ho " + target_apt + ".",
                             ErrorCode::kNotFound);
     }
+    if (existing_opt->status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
+    }
 
     int floor_val = 0;
     double area_val = 0.0;
@@ -260,6 +263,9 @@ Result HouseholdService::addResident(std::string_view session_token,
         return Result::fail("Ho gia dinh khong ton tai.", ErrorCode::kNotFound);
     }
 
+    if (hh_opt->status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
+    }
     std::string name = trimCopy(input.full_name);
     std::string bdate_str = trimCopy(input.birth_date);
     std::string gender = trimCopy(input.gender);
@@ -343,6 +349,10 @@ Result HouseholdService::updateResident(std::string_view session_token, std::uin
     auto existing_res_opt = repository_.findResidentById(resident_id);
     if (!existing_res_opt.has_value()) {
         return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+    const auto household = repository_.findHouseholdByCode(existing_res_opt->apartment_code);
+    if (household && household->status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
     }
 
     std::string name = trimCopy(updated_input.full_name);
@@ -520,8 +530,12 @@ Result HouseholdService::recordNewbornBirth(std::string_view session_token,
     }
 
     std::string apt = trimCopy(apartment_code);
-    if (!repository_.existsHousehold(apt)) {
+    const auto household = repository_.findHouseholdByCode(apt);
+    if (!household) {
         return Result::fail("Ho gia dinh khong ton tai.", ErrorCode::kNotFound);
+    }
+    if (household->status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
     }
 
     std::string name = trimCopy(input.full_name);
@@ -790,6 +804,10 @@ Result HouseholdService::recordTemporaryResidency(std::string_view session_token
     auto resident_opt = repository_.findResidentById(resident_id);
     if (!resident_opt.has_value()) {
         return Result::fail("Khong tim thay nhan khau.", ErrorCode::kNotFound);
+    }
+    const auto household = repository_.findHouseholdByCode(resident_opt->apartment_code);
+    if (household && household->status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
     }
 
     std::string start_str = trimCopy(input.start_date);
