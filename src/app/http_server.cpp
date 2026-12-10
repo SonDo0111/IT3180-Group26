@@ -1,0 +1,169 @@
+#include "modules/auth/auth.hpp"
+#include "modules/auth/infra/bcrypt_hasher.hpp"
+#include "modules/auth/infra/pg_auth_repository.hpp"
+
+#include <crow.h>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+namespace {
+
+using namespace it3180;
+
+crow::response jsonResponse(int code, std::string_view message)
+{
+    crow::json::wvalue body;
+    body["success"] = code >= 200 && code < 300;
+    body["message"] = std::string{message};
+    crow::response response(code, body.dump());
+    response.set_header("Content-Type", "application/json; charset=utf-8");
+    response.set_header("Cache-Control", "no-store");
+    return response;
+}
+
+crow::response sessionResponse(const SessionInfo& session)
+{
+    crow::json::wvalue body;
+    body["success"] = true;
+    body["data"]["username"] = session.username;
+    body["data"]["role"] = session.role == Role::BQT ? "BQT" : "THU_QUY";
+    crow::response response(200, body.dump());
+    response.set_header("Content-Type", "application/json; charset=utf-8");
+    response.set_header("Cache-Control", "no-store");
+    return response;
+}
+
+std::string sessionToken(const crow::request& request)
+{
+    const std::string cookie = request.get_header_value("Cookie");
+    std::string_view header = cookie;
+    while (!header.empty()) {
+        const auto separator = header.find(';');
+        const auto part = trimCopy(header.substr(0, separator));
+        if (part.starts_with("session_id=")) {
+            return part.substr(11);
+        }
+        if (separator == std::string_view::npos) {
+            break;
+        }
+        header.remove_prefix(separator + 1);
+    }
+    return {};
+}
+
+crow::response loginPage()
+{
+    std::ifstream file("web/login.html");
+    if (!file) {
+        return jsonResponse(500, "Start the server from the repository root.");
+    }
+    std::ostringstream content;
+    content << file.rdbuf();
+    crow::response response(200, content.str());
+    response.set_header("Content-Type", "text/html; charset=utf-8");
+    response.set_header("Cache-Control", "no-store");
+    return response;
+}
+
+crow::response serverError()
+{
+    // Never log request bodies, passwords, session tokens or connection strings.
+    std::cerr << "Auth request failed. Check PostgreSQL configuration.\n";
+    return jsonResponse(500, "Loi he thong.");
+}
+
+} // namespace
+
+int main()
+{
+    using namespace it3180;
+    const char* database_url = std::getenv("DATABASE_URL");
+    if (!database_url || *database_url == '\0') {
+        std::cerr << "Set DATABASE_URL before starting the server.\n";
+        return 1;
+    }
+
+    PgAuthRepository repository(database_url);
+    BcryptHasher hasher;
+    AuthService auth(repository, hasher);
+    crow::SimpleApp app;
+
+    CROW_ROUTE(app, "/")([] { return loginPage(); });
+    CROW_ROUTE(app, "/login.html")([] { return loginPage(); });
+    CROW_ROUTE(app, "/api/health")([&repository] {
+        try {
+            return repository.ping() ? jsonResponse(200, "Database ready.")
+                                     : jsonResponse(503, "Database schema missing.");
+        }
+        catch (const std::exception&) {
+            return jsonResponse(503, "Database unavailable.");
+        }
+    });
+
+    CROW_ROUTE(app, "/api/auth/login").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                if (request.body.size() > 4096 ||
+                    !request.get_header_value("Content-Type").starts_with("application/json")) {
+                    return jsonResponse(400, "Invalid login request.");
+                }
+                const auto body = crow::json::load(request.body);
+                if (!body || body.t() != crow::json::type::Object || !body.has("username") ||
+                    !body.has("password") || body["username"].t() != crow::json::type::String ||
+                    body["password"].t() != crow::json::type::String) {
+                    return jsonResponse(400, "Vui long nhap ten dang nhap va mat khau.");
+                }
+                const auto result = auth.login(std::string(body["username"].s()),
+                                               std::string(body["password"].s()));
+                if (result.status_code != 200 || !result.session) {
+                    if (result.locked_until) {
+                        return jsonResponse(result.status_code, result.message + " Mo khoa: " +
+                                            formatTimePoint(*result.locked_until));
+                    }
+                    return jsonResponse(result.status_code, result.message);
+                }
+                auto response = sessionResponse(*result.session);
+                response.set_header("Set-Cookie", "session_id=" + result.session_token +
+                                    "; Path=/; HttpOnly; SameSite=Strict");
+                return response;
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
+
+    CROW_ROUTE(app, "/api/auth/me")([&auth](const crow::request& request) {
+        try {
+            const auto token = sessionToken(request);
+            const auto result = auth.authorizeAction(token, Permission::ViewHousehold,
+                                                     std::chrono::system_clock::now());
+            if (!result.success) {
+                return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+            }
+            const auto session = auth.getSessionInfo(token);
+            return session ? sessionResponse(*session) : jsonResponse(401, "Session expired.");
+        }
+        catch (const std::exception&) {
+            return serverError();
+        }
+    });
+
+    CROW_ROUTE(app, "/api/auth/logout").methods(crow::HTTPMethod::POST)(
+        [&auth](const crow::request& request) {
+            try {
+                const auto result = auth.logout(sessionToken(request));
+                auto response = jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+                response.set_header("Set-Cookie", "session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+                return response;
+            }
+            catch (const std::exception&) {
+                return serverError();
+            }
+        });
+
+    // Local development only. Use HTTPS and Secure cookies before deployment.
+    std::cout << "BlueMoon: http://localhost:8080\n";
+    app.bindaddr("127.0.0.1").port(8080).run();
+}

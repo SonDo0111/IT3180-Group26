@@ -50,3 +50,52 @@ add_executable(us11_unit_tests
 target_link_libraries(us11_unit_tests PRIVATE apartment_core)
 
 add_test(NAME US11_HouseholdLookup_UnitTests COMMAND us11_unit_tests)
+
+# US-01: keep the domain test available without external database/HTTP dependencies.
+target_sources(apartment_core PRIVATE src/modules/auth/auth.cpp)
+add_executable(us01_unit_tests tests/unit/test_us01_auth.cpp)
+target_link_libraries(us01_unit_tests PRIVATE apartment_core)
+add_test(NAME US01_Auth_UnitTests COMMAND us01_unit_tests)
+
+# Opt in for local HTTP/PostgreSQL integration; the existing preset stays offline-capable.
+option(IT3180_BUILD_SERVER "Build the Crow HTTP server" OFF)
+if(IT3180_BUILD_SERVER)
+       find_library(CRYPT_LIBRARY crypt REQUIRED)
+    include(FetchContent)
+
+    # Build libpqxx with the same C++ standard as the application.
+    set(SKIP_BUILD_TEST ON CACHE BOOL "" FORCE)
+    set(BUILD_DOC OFF CACHE BOOL "" FORCE)
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+
+    FetchContent_Declare(libpqxx
+        GIT_REPOSITORY https://github.com/jtv/libpqxx.git
+        GIT_TAG 7.10.5
+        GIT_SHALLOW TRUE
+    )
+
+    FetchContent_MakeAvailable(libpqxx)
+    set(CROW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(CROW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(CROW_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(crow
+        GIT_REPOSITORY https://github.com/CrowCpp/Crow.git
+        GIT_TAG v1.2.1.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(crow)
+
+    add_library(apartment_auth_infra
+        src/modules/auth/infra/bcrypt_hasher.cpp
+        src/modules/auth/infra/pg_auth_repository.cpp
+    )
+     target_link_libraries(apartment_auth_infra PUBLIC apartment_core
+        PRIVATE pqxx ${CRYPT_LIBRARY})
+
+    add_executable(apartment_server src/app/http_server.cpp)
+    target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow)
+
+    add_executable(bcrypt_unit_tests tests/unit/test_bcrypt.cpp)
+    target_link_libraries(bcrypt_unit_tests PRIVATE apartment_auth_infra)
+    add_test(NAME US01_Bcrypt_UnitTests COMMAND bcrypt_unit_tests)
+endif()

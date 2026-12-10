@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BlueMoon - Đăng nhập</title>
+    <style>
+        * { box-sizing: border-box; }
+        body { margin: 0; font: 16px system-ui, sans-serif; background: #f1f5f9; color: #172033; }
+        main { width: min(92%, 420px); margin: 12vh auto; padding: 32px; background: white;
+               border: 1px solid #dbe3ee; border-radius: 12px; }
+        h1 { margin-top: 0; }
+        label { display: block; margin: 16px 0 6px; font-weight: 600; }
+        input, button { width: 100%; padding: 12px; font: inherit; border-radius: 6px; }
+        input { border: 1px solid #94a3b8; }
+        button { margin-top: 20px; border: 0; color: white; background: #174b88; cursor: pointer; }
+        button:disabled { opacity: .6; cursor: default; }
+        #message { color: #b91c1c; overflow-wrap: anywhere; }
+    </style>
+</head>
+<body>
+<main>
+    <h1>BlueMoon</h1>
+    <form id="login">
+        <h2>Đăng nhập</h2>
+        <label for="username">Tên đăng nhập</label>
+        <input id="username" name="username" autocomplete="username" required maxlength="64">
+        <label for="password">Mật khẩu</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Đăng nhập</button>
+    </form>
+    <section id="home" hidden>
+        <h2>Màn hình chính</h2>
+        <p id="identity"></p>
+        <p>Đã đăng nhập thành công. Các màn hình nghiệp vụ sẽ được kết nối trong các PR tiếp theo.</p>
+        <button id="logout" type="button">Đăng xuất</button>
+    </section>
+    <p id="message" role="alert"></p>
+</main>
+<script>
+    const login = document.querySelector('#login');
+    const home = document.querySelector('#home');
+    const message = document.querySelector('#message');
+    function showLogin() {
+        sessionStorage.removeItem('role');
+        login.hidden = false;
+        home.hidden = true;
+    }
+    function showHome(data) {
+        sessionStorage.setItem('role', data.role);
+        document.querySelector('#identity').textContent = `${data.username} — ${data.role}`;
+        login.hidden = true;
+        home.hidden = false;
+        message.textContent = '';
+    }
+    async function request(path, options = {}) {
+        const response = await fetch('/api' + path, { credentials: 'same-origin', ...options });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || `HTTP ${response.status}`);
+        return data;
+    }
+    login.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const button = login.querySelector('button');
+        button.disabled = true;
+        message.textContent = '';
+        try {
+            const result = await request('/auth/login', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: login.username.value, password: login.password.value })
+            });
+            login.reset();
+            showHome(result.data);
+        } catch (error) { message.textContent = error.message; }
+        finally { button.disabled = false; }
+    });
+    document.querySelector('#logout').addEventListener('click', async () => {
+        try {
+            await request('/auth/logout', { method: 'POST' });
+            showLogin();
+            message.textContent = '';
+        } catch (error) { message.textContent = error.message; }
+    });
+    request('/auth/me').then((result) => showHome(result.data)).catch(showLogin);
+</script>
+</body>
+</html>

@@ -1,0 +1,181 @@
+#include "modules/auth/auth.hpp"
+
+namespace it3180 {
+namespace {
+
+constexpr int kMaxFailedAttempts = 5;
+constexpr auto kLockDuration = std::chrono::minutes{15};
+constexpr auto kIdleTimeout = std::chrono::minutes{30};
+
+bool validToken(std::string_view token)
+{
+    if (token.size() != 36) {
+        return false;
+    }
+    for (std::size_t i = 0; i < token.size(); ++i) {
+        const char ch = token[i];
+        if (i == 8 || i == 13 || i == 18 || i == 23) {
+            if (ch != '-') {
+                return false;
+            }
+        }
+        else if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') ||
+                   (ch >= 'A' && ch <= 'F'))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isExpired(const AuthSession& session, TimePoint now)
+{
+    return now - session.last_activity_at >= kIdleTimeout;
+}
+
+Result unauthorized()
+{
+    return Result::fail("Phien dang nhap khong hop le hoac da het han.", ErrorCode::kUnauthorized);
+}
+
+} // namespace
+
+AuthService::AuthService(IAuthRepository& repository, const IPasswordHasher& hasher)
+    : repository_(repository), hasher_(hasher)
+{
+}
+
+LoginResult AuthService::login(std::string_view username, std::string_view password, TimePoint now)
+{
+    const std::string name = trimCopy(username);
+    auto tx = repository_.begin();
+    // Keep invalid inputs out of the SQL parameters and bcrypt's 72-byte truncation boundary.
+    if (name.empty() || name.size() > 64 || name.find('\0') != std::string::npos ||
+        password.empty() || password.size() > 72 || password.find('\0') != std::string::npos) {
+        const auto attempted = name.find('\0') == std::string::npos
+                                   ? std::string_view{name}
+                                   : std::string_view{};
+        tx->appendLoginHistory(std::nullopt, attempted, "FAILED_INVALID_CREDENTIALS", now);
+        tx->commit();
+        return {400, "Vui long nhap ten dang nhap va mat khau hop le."};
+    }
+
+    auto account = tx->findAccount(name);
+    if (!account) {
+        // Run bcrypt even for an unknown username to reduce the timing difference.
+        static constexpr std::string_view kDummyHash =
+            "$2b$10$C0D7gk4H0eaNZXm8vBb35OKx7pNV/9NbtDcBjsus7fEcGyaeIu0Aq";
+        hasher_.verify(password, kDummyHash);
+        tx->appendLoginHistory(std::nullopt, name, "FAILED_INVALID_CREDENTIALS", now);
+        tx->commit();
+        return {401, "Ten dang nhap hoac mat khau khong dung."};
+    }
+
+    if (account->status == AccountStatus::kDisabled) {
+        tx->appendLoginHistory(account->id, name, "FAILED_ACCOUNT_DISABLED", now);
+        tx->commit();
+        return {401, "Ten dang nhap hoac mat khau khong dung."};
+    }
+
+    if (account->status == AccountStatus::kLocked) {
+        if (!account->locked_until || now < *account->locked_until) {
+            tx->appendLoginHistory(account->id, name, "FAILED_ACCOUNT_LOCKED", now);
+            tx->commit();
+            return {423, "Tai khoan dang bi khoa.", {}, std::nullopt, account->locked_until};
+        }
+        account->status = AccountStatus::kActive;
+        account->failed_attempt_count = 0;
+        account->locked_until.reset();
+    }
+
+    // US-01 AC #5: after five consecutive failures, block the sixth attempt for 15 minutes.
+    if (account->failed_attempt_count >= kMaxFailedAttempts) {
+        account->status = AccountStatus::kLocked;
+        account->locked_until = now + kLockDuration;
+        tx->updateAccount(*account, now);
+        tx->appendLoginHistory(account->id, name, "FAILED_ACCOUNT_LOCKED", now);
+        tx->commit();
+        return {423, "Tai khoan bi khoa 15 phut.", {}, std::nullopt, account->locked_until};
+    }
+
+    if (!hasher_.verify(password, account->password_hash)) {
+        ++account->failed_attempt_count;
+        tx->updateAccount(*account, now);
+        tx->appendLoginHistory(account->id, name, "FAILED_INVALID_CREDENTIALS", now);
+        tx->commit();
+        return {401, "Ten dang nhap hoac mat khau khong dung."};
+    }
+
+    account->failed_attempt_count = 0;
+    account->locked_until.reset();
+    tx->updateAccount(*account, now);
+    const auto token = tx->createSession(account->id, now);
+    tx->appendLoginHistory(account->id, name, "SUCCESS", now);
+    tx->commit();
+    return {200, "Dang nhap thanh cong.", token, SessionInfo{account->username, account->role}};
+}
+
+Result AuthService::authorizeAction(std::string_view token, Permission permission, TimePoint now)
+{
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    auto tx = repository_.begin();
+    auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE") {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->account_status != AccountStatus::kActive) {
+        tx->endSession(token, "REVOKED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (!hasPermission(session->info.role, permission)) {
+        return Result::fail("Khong co quyen thuc hien chuc nang nay.", ErrorCode::kForbidden);
+    }
+    tx->touchSession(token, now);
+    tx->commit();
+    return Result::ok();
+}
+
+Result AuthService::logout(std::string_view token, TimePoint now)
+{
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE") {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    tx->endSession(token, "LOGGED_OUT", now);
+    tx->commit();
+    return Result::ok("Dang xuat thanh cong.");
+}
+
+std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view token) const
+{
+    if (!validToken(token)) {
+        return std::nullopt;
+    }
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE" ||
+        session->account_status != AccountStatus::kActive ||
+        isExpired(*session, std::chrono::system_clock::now())) {
+        return std::nullopt;
+    }
+    tx->commit();
+    return session->info;
+}
+
+} // namespace it3180

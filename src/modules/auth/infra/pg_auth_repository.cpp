@@ -1,0 +1,175 @@
+#include "modules/auth/infra/pg_auth_repository.hpp"
+
+#include <pqxx/pqxx>
+#include <stdexcept>
+
+namespace it3180 {
+namespace {
+
+double epoch(TimePoint now)
+{
+    return std::chrono::duration<double>(now.time_since_epoch()).count();
+}
+
+TimePoint fromEpoch(double seconds)
+{
+    return TimePoint{std::chrono::duration_cast<TimePoint::duration>(
+        std::chrono::duration<double>{seconds})};
+}
+
+Role parseRole(std::string_view role)
+{
+    if (role == "BQT") {
+        return Role::BQT;
+    }
+    if (role == "THU_QUY") {
+        return Role::ThuQuy;
+    }
+    throw std::runtime_error("Unknown account role");
+}
+
+AccountStatus parseStatus(std::string_view status)
+{
+    if (status == "ACTIVE") {
+        return AccountStatus::kActive;
+    }
+    if (status == "LOCKED") {
+        return AccountStatus::kLocked;
+    }
+    if (status == "DISABLED") {
+        return AccountStatus::kDisabled;
+    }
+    throw std::runtime_error("Unknown account status");
+}
+
+const char* statusName(AccountStatus status)
+{
+    switch (status) {
+        case AccountStatus::kActive:
+            return "ACTIVE";
+        case AccountStatus::kLocked:
+            return "LOCKED";
+        case AccountStatus::kDisabled:
+            return "DISABLED";
+    }
+    throw std::runtime_error("Unknown account status");
+}
+
+class PgAuthTransaction final : public IAuthTransaction {
+public:
+    explicit PgAuthTransaction(const std::string& connection_string)
+        : connection_(connection_string), tx_(connection_)
+    {
+    }
+
+    std::optional<AuthAccount> findAccount(std::string_view username) override
+    {
+        const auto rows = tx_.exec_params(
+            "SELECT id, username, password_hash, role, status, failed_attempt_count, "
+            "EXTRACT(EPOCH FROM locked_until)::float8 FROM accounts "
+            "WHERE LOWER(username) = LOWER($1) FOR UPDATE", std::string{username});
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+        const auto row = rows[0];
+        AuthAccount account{row[0].as<std::int64_t>(), row[1].as<std::string>(),
+                            row[2].as<std::string>(), parseRole(row[3].c_str()),
+                            parseStatus(row[4].c_str()), row[5].as<int>(), std::nullopt};
+        if (!row[6].is_null()) {
+            account.locked_until = fromEpoch(row[6].as<double>());
+        }
+        return account;
+    }
+
+    void updateAccount(const AuthAccount& account, TimePoint now) override
+    {
+        tx_.exec_params(
+            "UPDATE accounts SET status=$2, failed_attempt_count=$3, "
+            "first_failed_attempt_at=CASE WHEN $3::int=0 THEN NULL "
+            "WHEN status='LOCKED' AND $2='ACTIVE' THEN to_timestamp($5::float8) ELSE COALESCE(first_failed_attempt_at,to_timestamp($5::float8)) END, "
+            "locked_until=CASE WHEN $2='LOCKED' THEN to_timestamp($4::float8) ELSE NULL END, "
+            "updated_at=to_timestamp($5::float8), version=version+1 WHERE id=$1",
+            account.id, statusName(account.status), account.failed_attempt_count,
+            account.locked_until ? epoch(*account.locked_until) : 0.0, epoch(now));
+    }
+
+    void appendLoginHistory(std::optional<std::int64_t> account_id, std::string_view username,
+                            std::string_view result, TimePoint now) override
+    {
+        tx_.exec_params(
+            "INSERT INTO login_history(account_id, attempted_username, result, occurred_at) "
+            "VALUES(NULLIF($1::bigint,0),LEFT($2,64),$3,to_timestamp($4::float8))",
+            account_id.value_or(0), std::string{username}, std::string{result}, epoch(now));
+    }
+
+    std::string createSession(std::int64_t account_id, TimePoint now) override
+    {
+        const auto rows = tx_.exec_params(
+            "INSERT INTO sessions(account_id, started_at, last_activity_at) "
+            "VALUES($1,to_timestamp($2::float8),to_timestamp($2::float8)) RETURNING id::text",
+            account_id, epoch(now));
+        return rows[0][0].as<std::string>();
+    }
+
+    std::optional<AuthSession> findSession(std::string_view token) override
+    {
+        const auto rows = tx_.exec_params(
+            "SELECT a.username, a.role, a.status, s.status, "
+            "EXTRACT(EPOCH FROM s.last_activity_at)::float8 FROM sessions s "
+            "JOIN accounts a ON a.id=s.account_id WHERE s.id=$1::uuid FOR UPDATE OF s, a",
+            std::string{token});
+        if (rows.empty()) {
+            return std::nullopt;
+        }
+        const auto row = rows[0];
+        return AuthSession{SessionInfo{row[0].as<std::string>(), parseRole(row[1].c_str())},
+                           parseStatus(row[2].c_str()), row[3].as<std::string>(),
+                           fromEpoch(row[4].as<double>())};
+    }
+
+    void touchSession(std::string_view token, TimePoint now) override
+    {
+        tx_.exec_params(
+            "UPDATE sessions SET last_activity_at=GREATEST(last_activity_at,to_timestamp($2::float8)) "
+            "WHERE id=$1::uuid AND status='ACTIVE'", std::string{token}, epoch(now));
+    }
+
+    void endSession(std::string_view token, std::string_view status, TimePoint now) override
+    {
+        tx_.exec_params(
+            "UPDATE sessions SET status=$2, ended_at=to_timestamp($3::float8) "
+            "WHERE id=$1::uuid AND status='ACTIVE'", std::string{token}, std::string{status},
+            epoch(now));
+    }
+
+    void commit() override { tx_.commit(); }
+
+private:
+    pqxx::connection connection_;
+    pqxx::work tx_;
+};
+
+} // namespace
+
+PgAuthRepository::PgAuthRepository(std::string connection_string)
+    : connection_string_(std::move(connection_string))
+{
+}
+
+std::unique_ptr<IAuthTransaction> PgAuthRepository::begin() const
+{
+    return std::make_unique<PgAuthTransaction>(connection_string_);
+}
+
+bool PgAuthRepository::ping() const
+{
+    pqxx::connection connection(connection_string_);
+    pqxx::work tx(connection);
+    const auto rows = tx.exec("SELECT CASE WHEN to_regclass('accounts') IS NOT NULL "
+                              "AND to_regclass('sessions') IS NOT NULL "
+                              "AND to_regclass('login_history') IS NOT NULL THEN 1 ELSE 0 END");
+    tx.commit();
+    return !rows.empty() && rows[0][0].as<int>() == 1;
+}
+
+} // namespace it3180
