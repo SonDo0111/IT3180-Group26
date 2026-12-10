@@ -11,7 +11,7 @@ Install the dependencies (CMake >= 3.20; GCC with C++20):
 
 ```sh
 sudo apt update
-sudo apt install -y build-essential cmake git pkg-config libpqxx-dev libcrypt-dev libasio-dev curl
+sudo apt install -y build-essential cmake git libpq-dev libcrypt-dev libasio-dev curl
 ```
 
 Follow `deploy/INSTALL.md` to start and migrate a **disposable local** PostgreSQL
@@ -24,7 +24,9 @@ docker compose cp db/seed postgres:/tmp/bluemoon-seed
 docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app_user -d apartment_db -f /tmp/bluemoon-seed/seed.sql
 ```
 
-From the repository root:
+From the repository root, configure in a fresh build directory if you previously
+built against the system libpqxx. The server build fetches Crow and builds the
+pinned libpqxx release using the same C++ standard as the application.
 
 ```sh
 cmake -S . -B "$HOME/build/it3180-server" -DCMAKE_BUILD_TYPE=Debug -DIT3180_BUILD_SERVER=ON

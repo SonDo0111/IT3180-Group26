@@ -60,7 +60,7 @@ add_test(NAME US01_Auth_UnitTests COMMAND us01_unit_tests)
 # Opt in for local HTTP/PostgreSQL integration; the existing preset stays offline-capable.
 option(IT3180_BUILD_SERVER "Build the Crow HTTP server" OFF)
 if(IT3180_BUILD_SERVER)
-       find_library(CRYPT_LIBRARY crypt REQUIRED)
+    find_library(CRYPT_LIBRARY crypt REQUIRED)
     include(FetchContent)
 
     # Build libpqxx with the same C++ standard as the application.
@@ -89,7 +89,7 @@ if(IT3180_BUILD_SERVER)
         src/modules/auth/infra/bcrypt_hasher.cpp
         src/modules/auth/infra/pg_auth_repository.cpp
     )
-     target_link_libraries(apartment_auth_infra PUBLIC apartment_core
+    target_link_libraries(apartment_auth_infra PUBLIC apartment_core
         PRIVATE pqxx ${CRYPT_LIBRARY})
 
     add_executable(apartment_server src/app/http_server.cpp)
