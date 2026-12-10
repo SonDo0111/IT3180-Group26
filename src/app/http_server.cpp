@@ -1,6 +1,8 @@
 #include "modules/auth/auth.hpp"
 #include "modules/auth/infra/bcrypt_hasher.hpp"
 #include "modules/auth/infra/pg_auth_repository.hpp"
+#include "modules/fee/api/fee_routes.hpp"
+#include "modules/fee/infra/pg_fee_repository.hpp"
 
 #include <crow.h>
 #include <cstdlib>
@@ -53,9 +55,9 @@ std::string sessionToken(const crow::request& request)
     return {};
 }
 
-crow::response loginPage()
+crow::response htmlPage(const char* path)
 {
-    std::ifstream file("web/login.html");
+    std::ifstream file(path);
     if (!file) {
         return jsonResponse(500, "Start the server from the repository root.");
     }
@@ -88,10 +90,14 @@ int main()
     PgAuthRepository repository(database_url);
     BcryptHasher hasher;
     AuthService auth(repository, hasher);
+    PgFeeRepository fee_repository(database_url);
+    FeeService fees(auth, fee_repository);
     crow::SimpleApp app;
 
-    CROW_ROUTE(app, "/")([] { return loginPage(); });
-    CROW_ROUTE(app, "/login.html")([] { return loginPage(); });
+    CROW_ROUTE(app, "/")([] { return htmlPage("web/login.html"); });
+    CROW_ROUTE(app, "/login.html")([] { return htmlPage("web/login.html"); });
+    CROW_ROUTE(app, "/fees.html")([] { return htmlPage("web/fees.html"); });
+    registerFeeRoutes(app, fees, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
             return repository.ping() ? jsonResponse(200, "Database ready.")

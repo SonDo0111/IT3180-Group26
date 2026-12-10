@@ -17,6 +17,7 @@ add_library(apartment_core
     src/modules/report/infra/in_memory_payment_history_provider.cpp
     src/modules/report/report.cpp
     src/modules/report/api/report_controller.cpp
+    src/modules/fee/fee.cpp
 )
 
 target_include_directories(apartment_core PUBLIC
@@ -92,8 +93,11 @@ if(IT3180_BUILD_SERVER)
     target_link_libraries(apartment_auth_infra PUBLIC apartment_core
         PRIVATE pqxx ${CRYPT_LIBRARY})
 
-    add_executable(apartment_server src/app/http_server.cpp)
-    target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow)
+    add_executable(apartment_server src/app/http_server.cpp
+        src/modules/fee/api/fee_routes.cpp
+        src/modules/fee/infra/pg_fee_repository.cpp
+    )
+    target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow pqxx)
 
     add_executable(bcrypt_unit_tests tests/unit/test_bcrypt.cpp)
     target_link_libraries(bcrypt_unit_tests PRIVATE apartment_auth_infra)

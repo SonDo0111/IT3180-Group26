@@ -49,6 +49,13 @@
 | PATCH | /fees/{id}/status | Activate/deactivate fee item | BQT, THU_QUY | US-08 |
 | GET | /fees/{id}/history | Fee price history | BQT, THU_QUY | US-08 |
 
+Create accepts `name`, `category` (`MANDATORY` or `VOLUNTARY`), `cycle`
+(`MONTHLY` or `CAMPAIGN`), `calculation` (`AREA`, `VEHICLE` or `FIXED`) and
+positive integer `unit_price_vnd`. Update accepts `unit_price_vnd`; status accepts
+boolean `active`. The catalog includes inactive items. Each price history entry
+contains `old_unit_price_vnd`, `new_unit_price_vnd`, `effective_at` (UTC) and
+`changed_by`. Apply migration 008 to install the two default fees.
+
 ## 5. Invoices and Payments
 
 | Method | Endpoint | Description | Access | User Story |
