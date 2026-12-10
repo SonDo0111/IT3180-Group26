@@ -114,6 +114,8 @@ migration 010 before running the US-10 server.
 | GET | /reports/debts | Outstanding and overdue fees | BQT, THU_QUY | US-12 |
 | GET | /reports/export | Export reports | BQT, THU_QUY | US-12 |
 | GET | /reports/summary | Revenue, debts and CSV from one database snapshot | BQT, THU_QUY | US-12 |
+| GET | /reports/residency | Thống kê hộ, nhân khẩu và biến động theo kỳ | BQT | US-06 |
+| GET | /reports/residency/export | Xuất báo cáo nhân khẩu dưới dạng XLSX | BQT | US-06 |
 
 Report endpoints require `period=YYYY-MM`, `period=YYYY-Q1` through `YYYY-Q4`,
 or `period=YYYY`. Reports group by invoice period. Amounts collected count money

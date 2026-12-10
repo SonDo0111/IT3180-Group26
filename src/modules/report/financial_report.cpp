@@ -12,7 +12,9 @@ std::string isoStart(std::chrono::year_month month)
     return value;
 }
 
-std::optional<ReportPeriod> parsePeriod(std::string_view period)
+} // namespace
+
+std::optional<ReportPeriod> parseReportPeriod(std::string_view period)
 {
     if (period.size() < 4 || !isAllDigits(period.substr(0, 4))) {
         return std::nullopt;
@@ -42,8 +44,6 @@ std::optional<ReportPeriod> parsePeriod(std::string_view period)
     return ReportPeriod{isoStart(start), isoStart(start + std::chrono::months{months})};
 }
 
-} // namespace
-
 double FinancialReport::collectionRate() const
 {
     return due_vnd > 0 ? 100.0 * static_cast<double>(collected_vnd) / static_cast<double>(due_vnd) : 0.0;
@@ -57,7 +57,7 @@ Result FinancialReportService::read(std::string_view token, std::string_view per
     if (!access.success) {
         return access;
     }
-    const auto range = parsePeriod(period);
+    const auto range = parseReportPeriod(period);
     if (!range) {
         return Result::fail("Chọn kỳ theo dạng YYYY-MM, YYYY-Q1 đến YYYY-Q4, hoặc YYYY.");
     }
