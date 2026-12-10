@@ -117,6 +117,18 @@ migration 010 before running the US-10 server.
 | GET | /reports/residency | Thống kê hộ, nhân khẩu và biến động theo kỳ | BQT | US-06 |
 | GET | /reports/residency/export | Xuất báo cáo nhân khẩu dưới dạng XLSX | BQT | US-06 |
 
+### Đóng góp tự nguyện
+
+| Method | Endpoint | Description | Access | User Story |
+|---|---|---|---|---|
+| GET | /contributions/campaigns | Danh sách và thống kê từng đợt, lọc theo `from`, `to` | BQT, THU_QUY | US-19, US-21 |
+| POST | /contributions/campaigns | Tạo đợt với `name`, `start_date`, `end_date`, `partner` và `suggested_vnd` tùy chọn | BQT, THU_QUY | US-19 |
+| PUT | /contributions/campaigns/{id}/state | Đóng đợt hoặc mở lại với `open` | BQT, THU_QUY (mở lại chỉ BQT) | US-19 |
+| DELETE | /contributions/campaigns/{id} | Xóa đợt chưa có đóng góp | BQT, THU_QUY | US-19 |
+| POST | /contributions/campaigns/{id}/receipts | Ghi sổ theo `apartment_code`, `amount_vnd` và UUID `request_id` | THU_QUY | US-20 |
+| GET | /contributions/receipts/{id} | Xem biên lai để in | BQT, THU_QUY | US-20 |
+| GET | /contributions/campaigns/{id}/statistics | Số hộ đã đóng, tổng thu, trung bình, chi tiết và XLSX Base64 từ cùng bản đọc | BQT, THU_QUY | US-21 |
+
 Report endpoints require `period=YYYY-MM`, `period=YYYY-Q1` through `YYYY-Q4`,
 or `period=YYYY`. Reports group by invoice period. Amounts collected count money
 applied to the invoices, including allocated credit, with unapplied excess and

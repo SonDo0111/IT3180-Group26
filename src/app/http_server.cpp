@@ -5,6 +5,8 @@
 #include "modules/fee/infra/pg_fee_repository.hpp"
 #include "modules/household/api/household_routes.hpp"
 #include "modules/payment/api/invoice_routes.hpp"
+#include "modules/payment/api/contribution_routes.hpp"
+#include "modules/payment/infra/pg_contribution_repository.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 #include "modules/report/api/financial_report_routes.hpp"
 #include "modules/report/api/residency_report_routes.hpp"
@@ -174,6 +176,8 @@ int main()
     InvoicePaymentHistoryProvider payment_history(invoice_repository);
     PgFinancialReportRepository report_repository(database_url);
     FinancialReportService reports(auth, report_repository);
+    PgContributionRepository contribution_repository(database_url);
+    ContributionService contributions(auth,contribution_repository);
     PgResidencyReportRepository residency_repository(database_url);
     ResidencyReportService residency(auth,residency_repository);
     crow::SimpleApp app;
@@ -183,6 +187,7 @@ int main()
     CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
     CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });
+    CROW_ROUTE(app, "/contributions.html")([] { return webPage("web/contributions.html"); });
     CROW_ROUTE(app, "/residency-report.html")([] { return webPage("web/residency-report.html"); });
     CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
     CROW_ROUTE(app, "/household/style.css")([] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
@@ -190,6 +195,7 @@ int main()
     CROW_ROUTE(app, "/household/app.js")([] { return webPage("web/household/app.js", "text/javascript; charset=utf-8"); });
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
+    registerContributionRoutes(app, contributions, sessionToken);
     registerFinancialReportRoutes(app, reports, sessionToken);
     registerResidencyReportRoutes(app, residency, sessionToken);
     registerHouseholdRoutes(app, auth, payment_history, database_url, sessionToken);

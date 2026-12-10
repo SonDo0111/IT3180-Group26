@@ -10,6 +10,8 @@ bool validPeriod(std::string_view period)
     return period.size() == 7 && parseIsoDate(std::string{period} + "-01").has_value();
 }
 
+} // namespace
+
 bool validRequestId(std::string_view id)
 {
     if (id.size() != 36) {
@@ -23,8 +25,6 @@ bool validRequestId(std::string_view id)
     }
     return true;
 }
-
-} // namespace
 
 Result InvoiceService::generate(std::string_view token, std::string_view period,
                                 InvoiceGeneration& stats)

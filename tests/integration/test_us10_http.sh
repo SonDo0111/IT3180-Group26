@@ -8,6 +8,7 @@ with_households=no
 with_profile=no
 with_transitions=no
 with_residency_report=no
+with_contributions=no
 for option in "$@"; do
     case "$option" in
         --with-reports) with_reports=yes ;;
@@ -15,6 +16,7 @@ for option in "$@"; do
         --with-profile) with_profile=yes ;;
         --with-transitions) with_transitions=yes; with_households=yes ;;
         --with-residency-report) with_residency_report=yes; with_transitions=yes; with_households=yes ;;
+        --with-contributions) with_contributions=yes ;;
         *) exit 2 ;;
     esac
 done
@@ -256,4 +258,54 @@ if [[ "$with_residency_report" == yes ]]; then
     request 200 -b "$work/admin" "$root/reports/residency/export?period=2026-10"
     json 'import sys,zipfile,xml.etree.ElementTree as E; workbook=zipfile.ZipFile(sys.argv[1]); assert workbook.testzip() is None; sheet=E.fromstring(workbook.read("xl/worksheets/sheet1.xml")); cells=[x.text for x in sheet.iter()]; assert "Số nhân khẩu" in cells and "0602" in cells and "Tạm vắng" in cells'
     echo '[PASS] US-06 residency reports with authorization, month/quarter/year, historical split and valid XLSX'
+fi
+
+if [[ "$with_contributions" == yes ]]; then
+    sql <<'SQL'
+    INSERT INTO households(apartment_code,floor,area_m2,head_name,phone_number,move_in_date)
+    VALUES ('0604',6,75,'Hộ đóng góp','0933444557','2026-10-01'),
+           ('0605',6,75,'Hộ không tham gia','0933444558','2026-10-01');
+SQL
+    campaign_api="$root/contributions/campaigns"
+    campaign='{"name":"Quỹ hỗ trợ","start_date":"2026-01-01","end_date":"2090-12-31","partner":"Tổ dân phố"}'
+    request 401 "$campaign_api"
+    request 400 -b "$work/admin" -H "$header" -d '{}' "$campaign_api"
+    request 400 -b "$work/admin" -H "$header" -d "${campaign/2090-12-31/2025-12-31}" "$campaign_api"
+    request 201 -b "$work/treasurer" -H "$header" -d "$campaign" "$campaign_api"
+    campaign_id=$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])')
+    request 409 -b "$work/admin" -H "$header" -d "${campaign/2026-01-01/2026-02-01}" "$campaign_api"
+    request 200 -b "$work/admin" "$campaign_api/$campaign_id/statistics"
+    json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["receipts"]==[] and d["total_vnd"]==0 and "xlsx_base64" not in d'
+    request 201 -b "$work/admin" -H "$header" -d '{"name":"Quỹ đã hết hạn","start_date":"2020-01-01","end_date":"2020-01-31","partner":"Tổ dân phố","suggested_vnd":1000}' "$campaign_api"
+    expired_id=$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])')
+    request 200 -b "$work/admin" "$campaign_api?from=2020-01-20&to=2020-02-01"
+    json 'import json,sys; r=json.load(open(sys.argv[1]))["data"]; assert len(r)==1 and not r[0]["open"] and r[0]["suggested_vnd"]==1000'
+    request 400 -b "$work/admin" "$campaign_api?from=2027-01-01&to=2026-01-01"
+
+    receipt='{"apartment_code":"0604","amount_vnd":12000,"request_id":"70000000-0000-4000-8000-000000000001"}'
+    request 409 -b "$work/treasurer" -H "$header" -d "$receipt" "$campaign_api/$expired_id/receipts"
+    request 403 -b "$work/treasurer" -X PUT -H "$header" -d '{"open":true}' "$campaign_api/$expired_id/state"
+    request 200 -b "$work/admin" -X PUT -H "$header" -d '{"open":true}' "$campaign_api/$expired_id/state"
+    reopened_receipt=${receipt/000000000001/000000000003}
+    request 201 -b "$work/treasurer" -H "$header" -d "$reopened_receipt" "$campaign_api/$expired_id/receipts"
+
+    request 403 -b "$work/admin" -H "$header" -d "$receipt" "$campaign_api/$campaign_id/receipts"
+    request 400 -b "$work/treasurer" -H "$header" -d "${receipt/12000/0}" "$campaign_api/$campaign_id/receipts"
+    request 400 -b "$work/treasurer" -H "$header" -d "${receipt/12000/12.5}" "$campaign_api/$campaign_id/receipts"
+    request 400 -b "$work/treasurer" -H "$header" -d "${receipt/12000/\"12000\"}" "$campaign_api/$campaign_id/receipts"
+    request 201 -b "$work/treasurer" -H "$header" -d "$receipt" "$campaign_api/$campaign_id/receipts"
+    first=$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])')
+    request 201 -b "$work/treasurer" -H "$header" -d "$receipt" "$campaign_api/$campaign_id/receipts"
+    test "$first" = "$(json 'import json,sys; print(json.load(open(sys.argv[1]))["data"]["id"])')"
+    second=${receipt/12000/8000}
+    request 201 -b "$work/treasurer" -H "$header" -d "${second/000000000001/000000000002}" "$campaign_api/$campaign_id/receipts"
+    request 200 -b "$work/admin" "$root/contributions/receipts/$first"
+    json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert (d["apartment_code"],d["campaign_name"],d["amount_vnd"],len(d["date"])) == ("0604","Quỹ hỗ trợ",12000,10)'
+    request 200 -b "$work/admin" "$campaign_api/$campaign_id/statistics"
+    json 'import json,sys,base64,zipfile,io,xml.etree.ElementTree as E; d=json.load(open(sys.argv[1]))["data"]; assert (d["households"],d["total_vnd"],d["average_vnd"])==(1,20000,20000); z=zipfile.ZipFile(io.BytesIO(base64.b64decode(d["xlsx_base64"]))); assert z.testzip() is None; sheet=E.fromstring(z.read("xl/worksheets/sheet1.xml")); rows=[[n.text for n in row.iter() if n.tag.endswith(("{http://schemas.openxmlformats.org/spreadsheetml/2006/main}t","{http://schemas.openxmlformats.org/spreadsheetml/2006/main}v"))] for row in sheet.iter() if row.tag.endswith("}row")]; assert rows[1:] == [[str(i+1),r["head_name"],r["apartment_code"],str(r["amount_vnd"]),r["date"]] for i,r in enumerate(d["receipts"])]'
+    request 409 -b "$work/admin" -X DELETE "$campaign_api/$campaign_id"
+    request 200 -b "$work/treasurer" -X PUT -H "$header" -d '{"open":false}' "$campaign_api/$campaign_id/state"
+    request 409 -b "$work/treasurer" -H "$header" -d "${receipt/000000000001/000000000004}" "$campaign_api/$campaign_id/receipts"
+    test "$(sql -c "SELECT count(*) FROM invoice_balances WHERE apartment_code IN ('0604','0605')")" = 0
+    echo '[PASS] US-19/20/21 campaign dates, permissions, contributions, receipts, accounting isolation and matching XLSX'
 fi

@@ -106,7 +106,7 @@ These 5 small, standard patterns solve the hardest requirements in problem domai
 ### Release v1.0 Scope
 
 - **Must-have (Core):** `US-01`, `US-02`, `US-03`, `US-04`, `US-05`, `US-07`, `US-08`, `US-09`, `US-10`, `US-11`, `US-12`, `US-15`, `US-17`
-- **Should-have (Stretch):** `US-06`, `US-16`, `US-18`, `US-19`, `US-20`
+- **Should-have (Stretch):** `US-06`, `US-16`, `US-18`, `US-19`, `US-20`, `US-21`
 - **Out of Scope for v1.0 (Roadmap v2.0):** `US-13` (Parking fees), `US-14` (Electricity/Water/Internet pass-through)
 
 ### Module Responsibilities & Dependency Direction
