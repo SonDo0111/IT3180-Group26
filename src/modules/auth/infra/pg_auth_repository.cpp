@@ -83,11 +83,13 @@ public:
 
     void updateAccount(const AuthAccount& account, TimePoint now) override
     {
+        // Khai báo cùng kiểu ở mọi chỗ dùng tham số để PostgreSQL không suy ra hai kiểu khác nhau.
         tx_.exec_params(
-            "UPDATE accounts SET status=$2, failed_attempt_count=$3, "
-            "first_failed_attempt_at=CASE WHEN $3::int=0 THEN NULL "
-            "WHEN status='LOCKED' AND $2='ACTIVE' THEN to_timestamp($5::float8) ELSE COALESCE(first_failed_attempt_at,to_timestamp($5::float8)) END, "
-            "locked_until=CASE WHEN $2='LOCKED' THEN to_timestamp($4::float8) ELSE NULL END, "
+            "UPDATE accounts SET status=$2::varchar, failed_attempt_count=$3::smallint, "
+            "first_failed_attempt_at=CASE WHEN $3::smallint=0 THEN NULL "
+            "WHEN status='LOCKED' AND $2::varchar='ACTIVE' THEN to_timestamp($5::float8) "
+            "ELSE COALESCE(first_failed_attempt_at,to_timestamp($5::float8)) END, "
+            "locked_until=CASE WHEN $2::varchar='LOCKED' THEN to_timestamp($4::float8) ELSE NULL END, "
             "updated_at=to_timestamp($5::float8), version=version+1 WHERE id=$1",
             account.id, statusName(account.status), account.failed_attempt_count,
             account.locked_until ? epoch(*account.locked_until) : 0.0, epoch(now));
