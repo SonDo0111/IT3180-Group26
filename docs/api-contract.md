@@ -21,7 +21,19 @@
 | POST | /auth/login | Login | Public | US-01 |
 | POST | /auth/logout | Logout | Authenticated | US-01 |
 | POST | /auth/register | Register account | Public | US-15 |
+| POST | /auth/registration-codes | Issue a one-time registration code | BQT | US-15 |
 | POST | /auth/change-password | Change password | Authenticated | US-02 |
+
+For US-02, send `old_password`, `new_password`, and `confirmation` as JSON strings.
+The endpoint uses the active session cookie. It returns `200` after saving the
+new bcrypt hash, `400` for invalid input or an incorrect current password, and
+`401` when the session is missing or expired.
+
+For US-15, the registration request carries `full_name`, `username`, `phone`,
+`password`, `confirmation`, `role` and `code`. The role is `BQT` or `THU_QUY`.
+The code issuance request carries `role` and returns `data.code` once. Each code
+has eight characters, belongs to one role and can be redeemed once. Apply
+migration 007 before using these endpoints.
 
 ## 3. Household and Residents
 
@@ -39,6 +51,10 @@
 | POST | /residents/{id}/events | Record residency change, move-out or death | BQT | US-05, US-17 |
 | POST | /households/{code}/births | Record newborn resident | BQT | US-17 |
 
+- `GET /households` nhận `q` để tìm theo số căn hoặc tên chủ hộ không dấu, và `status` nhận `ACTIVE` hoặc `MOVED_OUT`.
+- `GET /households/{code}/residents` mặc định chỉ trả nhân khẩu đang cư trú. Thêm `include_inactive=1` để xem cả nhân khẩu đã chuyển đi hoặc qua đời.
+- `POST /residents/{id}/events` nhận `type`: `TEMPORARY_STAY`, `TEMPORARY_ABSENCE`, `MOVE_OUT` hoặc `DEATH`. Khi chủ hộ chuyển đi hoặc qua đời và hộ còn người cư trú, gửi `new_head_resident_id`.
+
 ## 4. Fee Management
 
 | Method | Endpoint | Description | Access | User Story |
@@ -48,6 +64,13 @@
 | PUT | /fees/{id} | Update fee item | BQT, THU_QUY | US-08 |
 | PATCH | /fees/{id}/status | Activate/deactivate fee item | BQT, THU_QUY | US-08 |
 | GET | /fees/{id}/history | Fee price history | BQT, THU_QUY | US-08 |
+
+Create accepts `name`, `category` (`MANDATORY` or `VOLUNTARY`), `cycle`
+(`MONTHLY` or `CAMPAIGN`), `calculation` (`AREA`, `VEHICLE` or `FIXED`) and
+positive integer `unit_price_vnd`. Update accepts `unit_price_vnd`; status accepts
+boolean `active`. The catalog includes inactive items. Each price history entry
+contains `old_unit_price_vnd`, `new_unit_price_vnd`, `effective_at` (UTC) and
+`changed_by`. Apply migration 008 to install the two default fees.
 
 ## 5. Invoices and Payments
 
@@ -62,6 +85,21 @@
 | POST | /receipts/{id}/void | Void receipt | THU_QUY | US-10 |
 | GET | /households/{code}/payments | Household payment history | BQT, THU_QUY | US-11 |
 
+US-09 generation accepts `{ "period": "YYYY-MM" }` and returns the counts of
+created and existing notices for eligible households. The list accepts an optional
+`period` query parameter. Details include the area and unit prices captured when
+the notice was created, the prorated days and the total in whole VND. Each line
+is rounded to whole VND before totaling. Monthly mandatory vehicle fees require
+vehicle data, which is outside the v1.0 vehicle-fee scope.
+
+US-10 payments take `amount_vnd` (positive integer), `request_id` (UUID reused
+when retrying the same payment) and optional `confirm_excess`. An unconfirmed
+overpayment returns `409` with `data.excess_vnd`; confirmation records the surplus
+as household credit. Newly generated later invoices apply available credit from
+earlier periods. Receipt cancellation accepts `reason`, keeps the receipt in
+history and reverses both the payment and any credit allocated from it. Apply
+migration 010 before running the US-10 server.
+
 ## 6. Reports
 
 | Method | Endpoint | Description | Access | User Story |
@@ -69,6 +107,15 @@
 | GET | /reports/revenue | Revenue statistics | BQT, THU_QUY | US-12 |
 | GET | /reports/debts | Outstanding and overdue fees | BQT, THU_QUY | US-12 |
 | GET | /reports/export | Export reports | BQT, THU_QUY | US-12 |
+| GET | /reports/summary | Revenue, debts and CSV from one database snapshot | BQT, THU_QUY | US-12 |
+
+Report endpoints require `period=YYYY-MM`, `period=YYYY-Q1` through `YYYY-Q4`,
+or `period=YYYY`. Reports group by invoice period. Amounts collected count money
+applied to the invoices, including allocated credit, with unapplied excess and
+voided receipts excluded. Partial payments are allocated across mandatory lines
+in proportion to their amount, preserving the exact total in whole VND. Overdue
+days use the local date in Vietnam. The summary includes the matching CSV as
+`data.csv`, so the browser can export the displayed snapshot.
 
 ## 7. HTTP Status Codes
 

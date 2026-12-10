@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Báo cáo thu và công nợ | BlueMoon</title>
+    <style>
+        [hidden] { display: none !important; }
+        body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
+        main { max-width: 1060px; margin: 32px auto; padding: 24px; background: white; }
+        form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
+        label { display: grid; gap: 4px; }
+        input, select, button { padding: 8px; font: inherit; }
+        .totals { display: flex; gap: 24px; flex-wrap: wrap; }
+        .totals dt { color: #40516b; }
+        .totals dd { margin: 6px 0 0; font-weight: 700; }
+        .table-wrap { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { text-align: left; padding: 10px; border-bottom: 1px solid #dbe3ee; }
+        .overdue { color: #a32618; font-weight: 650; }
+    </style>
+</head>
+<body>
+<main>
+    <a href="/">Về màn hình chính</a>
+    <h1>Báo cáo thu và công nợ</h1>
+    <form id="filters">
+        <label>Phạm vi
+            <select id="scope">
+                <option value="month">Theo tháng</option>
+                <option value="quarter">Theo quý</option>
+                <option value="year">Theo năm</option>
+            </select>
+        </label>
+        <label id="month-field">Tháng <input id="month" type="month" required></label>
+        <label id="year-field" hidden>Năm <input id="year" type="number" min="1" max="9998" disabled required></label>
+        <label id="quarter-field" hidden>Quý
+            <select id="quarter" disabled>
+                <option value="1">Quý 1</option><option value="2">Quý 2</option>
+                <option value="3">Quý 3</option><option value="4">Quý 4</option>
+            </select>
+        </label>
+        <button type="submit">Xem báo cáo</button>
+        <button id="export" type="button" disabled>Xuất CSV</button>
+    </form>
+    <p id="notice" role="status"></p>
+    <section id="report" hidden>
+        <h2 id="report-period">Tổng quan</h2>
+        <dl class="totals">
+            <div><dt>Tổng phải thu</dt><dd id="due"></dd></div>
+            <div><dt>Tổng đã thu</dt><dd id="collected"></dd></div>
+            <div><dt>Tỷ lệ thu</dt><dd id="rate"></dd></div>
+        </dl>
+        <h2 id="revenue-title">Theo khoản thu</h2>
+        <p id="no-revenue" hidden>Không có thông báo phí trong kỳ này.</p>
+        <div class="table-wrap">
+            <table aria-labelledby="revenue-title">
+                <thead><tr><th>Khoản thu</th><th>Phải thu</th><th>Đã thu</th></tr></thead>
+                <tbody id="revenue"></tbody>
+            </table>
+        </div>
+        <h2 id="debt-title">Công nợ theo hộ và kỳ</h2>
+        <p id="no-debts" hidden>Không còn công nợ trong phạm vi đã chọn.</p>
+        <div class="table-wrap">
+            <table aria-labelledby="debt-title">
+                <thead><tr><th>Căn hộ</th><th>Chủ hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Còn nợ</th><th>Trạng thái</th><th>Ngày quá hạn</th></tr></thead>
+                <tbody id="debts"></tbody>
+            </table>
+        </div>
+    </section>
+</main>
+<script>
+    const find = (id) => document.getElementById(id);
+    const filters = find('filters');
+    const scope = find('scope');
+    const month = find('month');
+    const year = find('year');
+    const quarter = find('quarter');
+    const exportButton = find('export');
+    const notice = find('notice');
+    const money = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
+    const now = new Date();
+    year.value = now.getFullYear();
+    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    quarter.value = Math.floor(now.getMonth() / 3) + 1;
+    let current = null;
+
+    function showField(id, input, show) {
+        find(id).hidden = !show;
+        input.disabled = !show;
+    }
+
+    scope.addEventListener('change', () => {
+        showField('month-field', month, scope.value === 'month');
+        showField('year-field', year, scope.value !== 'month');
+        showField('quarter-field', quarter, scope.value === 'quarter');
+    });
+
+    function cells(table, values) {
+        const row = table.insertRow();
+        for (const value of values) row.insertCell().textContent = value;
+        return row;
+    }
+
+    function render(report) {
+        find('report-period').textContent = `Tổng quan ${report.period}`;
+        find('due').textContent = money.format(report.due_vnd);
+        find('collected').textContent = money.format(report.collected_vnd);
+        find('rate').textContent = `${report.collection_rate.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
+        const fees = find('revenue');
+        const debts = find('debts');
+        fees.replaceChildren();
+        debts.replaceChildren();
+        for (const fee of report.revenue) cells(fees, [fee.fee_name, money.format(fee.due_vnd), money.format(fee.collected_vnd)]);
+        for (const debt of report.debts) {
+            const status = debt.status === 'PARTIAL' ? 'Nộp một phần' : 'Chưa nộp';
+            const row = cells(debts, [debt.apartment_code, debt.head_name, debt.period, debt.due_date,
+                money.format(debt.outstanding_vnd), debt.overdue_days > 0 ? `${status} · Quá hạn` : status, debt.overdue_days]);
+            if (debt.overdue_days > 0) row.cells[5].classList.add('overdue');
+        }
+        find('no-revenue').hidden = report.revenue.length > 0;
+        find('no-debts').hidden = report.debts.length > 0;
+        find('report').hidden = false;
+    }
+
+    async function load(event) {
+        event?.preventDefault();
+        const selectedYear = String(year.value).padStart(4, '0');
+        const period = scope.value === 'month' ? month.value
+            : scope.value === 'quarter' ? `${selectedYear}-Q${quarter.value}` : selectedYear;
+        const button = filters.querySelector('button[type="submit"]');
+        button.disabled = true;
+        exportButton.disabled = true;
+        notice.textContent = 'Đang tải báo cáo…';
+        try {
+            const response = await fetch('/api/reports/summary?' + new URLSearchParams({ period }), { credentials: 'same-origin' });
+            if (response.status === 401) { location.assign('/login.html'); return; }
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.message);
+            current = result.data;
+            render(current);
+            notice.textContent = '';
+        } catch (error) { notice.textContent = error.message; }
+        finally { button.disabled = false; exportButton.disabled = !current; }
+    }
+
+    exportButton.addEventListener('click', () => {
+        if (!current) return;
+        const url = URL.createObjectURL(new Blob([current.csv], { type: 'text/csv;charset=utf-8' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `bluemoon-${current.period}.csv`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    filters.addEventListener('submit', load);
+    load();
+</script>
+</body>
+</html>
