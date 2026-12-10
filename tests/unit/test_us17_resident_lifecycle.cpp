@@ -66,12 +66,12 @@ void testUs17Scenarios()
     service.addResident(
         "tok_bqt", "1601",
         ResidentInput{"Hoang Van Nam", "1980-03-10", "Nam", "Chu ho", "001080099991"}, today, t0);
-    service.addResident(
-        "tok_bqt", "1601",
-        ResidentInput{"Vu Thi Mai", "1983-07-22", "Nu", "Vo", "001183099992"}, today, t0);
-    service.addResident(
-        "tok_bqt", "1601",
-        ResidentInput{"Hoang Minh Duc", "2005-11-05", "Nam", "Con", "001205099993"}, today, t0);
+    service.addResident("tok_bqt", "1601",
+                        ResidentInput{"Vu Thi Mai", "1983-07-22", "Nu", "Vo", "001183099992"},
+                        today, t0);
+    service.addResident("tok_bqt", "1601",
+                        ResidentInput{"Hoang Minh Duc", "2005-11-05", "Nam", "Con", "001205099993"},
+                        today, t0);
 
     auto details_initial = service.getHouseholdDetails("1601");
     std::uint64_t head_id = details_initial->residents[0].resident_id;
@@ -97,13 +97,13 @@ void testUs17Scenarios()
 
     // US-17 Scenario 4: Move-out or death date earlier than birth date or household move_in_date
     // -> 400 Bad Request
-    auto s4_before_move_in = controller.handleRecordResidentMoveOut(
-        "tok_bqt", son_id, "2024-12-31", "Da Nang", std::nullopt, t0);
+    auto s4_before_move_in = controller.handleRecordResidentMoveOut("tok_bqt", son_id, "2024-12-31",
+                                                                    "Da Nang", std::nullopt, t0);
     assert(!s4_before_move_in.success && s4_before_move_in.status_code == 400);
 
     std::uint64_t newborn_id = residing_after_birth.back().resident_id;
-    auto s4_before_birth = controller.handleRecordResidentDeath(
-        "tok_bqt", newborn_id, "2026-05-01", today, std::nullopt, t0);
+    auto s4_before_birth = controller.handleRecordResidentDeath("tok_bqt", newborn_id, "2026-05-01",
+                                                                today, std::nullopt, t0);
     assert(!s4_before_birth.success && s4_before_birth.status_code == 400);
 
     // US-17 Scenario 1: Resident move-out changes status to kMovedOut and removes from residing
@@ -115,21 +115,51 @@ void testUs17Scenarios()
 
     // US-17 Scenario 5: Head of household moves out or dies while other residents remain ->
     // requires designating new head (409 Conflict)
-    auto s5_no_new_head = controller.handleRecordResidentDeath(
-        "tok_bqt", head_id, "2026-11-15", today, std::nullopt, t0);
+    auto s5_no_new_head = controller.handleRecordResidentDeath("tok_bqt", head_id, "2026-11-15",
+                                                               today, std::nullopt, t0);
     assert(!s5_no_new_head.success && s5_no_new_head.status_code == 409);
 
     // US-17 Scenario 2: Future death date fails (400 Bad Request)
-    auto s2_future_death = controller.handleRecordResidentDeath(
-        "tok_bqt", head_id, "2026-12-31", today, wife_id, t0);
+    auto s2_future_death =
+        controller.handleRecordResidentDeath("tok_bqt", head_id, "2026-12-31", today, wife_id, t0);
     assert(!s2_future_death.success && s2_future_death.status_code == 400);
+    // Regression: Cannot assign a new head while
+    // the previous head is still residing.
+    auto candidate_head = repo.findResidentById(wife_id);
+    assert(candidate_head.has_value());
+
+    candidate_head->relation_to_head = "Chu ho";
+
+    const bool duplicate_head_updated = repo.updateResident(candidate_head.value());
+
+    assert(!duplicate_head_updated);
+
+    auto unchanged_head = repo.findResidentById(head_id);
+    assert(unchanged_head.has_value());
+    assert(unchanged_head->status == ResidentStatus::kResiding);
+
+    std::cout << "[PASS] Duplicate residing head rejected.\n";
 
     // US-17 Scenario 2 & Scenario 5: Valid death date + new head designated -> 201 Created
-    auto s2_valid_death = controller.handleRecordResidentDeath(
-        "tok_bqt", head_id, "2026-11-15", today, wife_id, t0);
+    auto s2_valid_death =
+        controller.handleRecordResidentDeath("tok_bqt", head_id, "2026-11-15", today, wife_id, t0);
     assert(s2_valid_death.success && s2_valid_death.status_code == 201);
     assert(service.getResidingResidents("1601").size() == 2);
     assert(service.getHouseholdDetails("1601")->head_name == "Vu Thi Mai");
+    // Regression: Previous head is deceased.
+    auto previous_head = repo.findResidentById(head_id);
+
+    assert(previous_head.has_value());
+    assert(previous_head->status == ResidentStatus::kDeceased);
+
+    // Regression: New head is residing and has the correct role.
+    auto new_head = repo.findResidentById(wife_id);
+
+    assert(new_head.has_value());
+    assert(new_head->status == ResidentStatus::kResiding);
+    assert(new_head->relation_to_head == "Chu ho");
+
+    std::cout << "[PASS] Household head transition completed.\n";
 
     // US-17 Scenario 6: Query event history by resident shows event type, date occurred, and actor
     auto s6_events = controller.handleGetResidentLifecycleEvents("tok_bqt", head_id, t0);

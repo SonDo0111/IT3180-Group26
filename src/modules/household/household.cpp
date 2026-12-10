@@ -610,10 +610,12 @@ Result HouseholdService::handleResidentLifecycleExit(
                             ErrorCode::kInvalidInput);
     }
 
-    // US-17 Scenario 5: If head of household exits and other residing residents remain, must
-    // designate a new head of household
+    // US-17 Scenario 5: Validate the new household head.
+    std::optional<Resident> chosen_head;
+
     if (isHeadRelation(res.relation_to_head)) {
         std::vector<Resident> remaining_residing;
+
         for (const Resident& other : hh.residents) {
             if (other.resident_id != resident_id && other.status == ResidentStatus::kResiding) {
                 remaining_residing.push_back(other);
@@ -622,32 +624,47 @@ Result HouseholdService::handleResidentLifecycleExit(
 
         if (!remaining_residing.empty()) {
             if (!new_head_resident_id.has_value()) {
-                return Result::fail(
-                    "Chu ho chuyen di hoac qua doi khi ho con nhan khau khac: Vui long chi dinh "
-                    "chu ho moi truoc khi hoan tat.",
-                    ErrorCode::kConflict);
+                return Result::fail("Chu ho chuyen di hoac qua doi khi ho con nhan khau khac: "
+                                    "Vui long chi dinh chu ho moi truoc khi hoan tat.",
+                                    ErrorCode::kConflict);
             }
-            std::optional<Resident> chosen_head;
+
             for (const Resident& candidate : remaining_residing) {
                 if (candidate.resident_id == new_head_resident_id.value()) {
                     chosen_head = candidate;
                     break;
                 }
             }
+
             if (!chosen_head.has_value()) {
-                return Result::fail("Nhan khau duoc chi dinh lam chu ho moi khong hop le hoac "
-                                    "khong thuoc ho.",
+                return Result::fail("Nhan khau duoc chi dinh lam chu ho moi khong hop le "
+                                    "hoac khong thuoc ho.",
                                     ErrorCode::kInvalidInput);
             }
-            chosen_head->relation_to_head = "Chu ho";
-            repository_.updateResident(chosen_head.value());
-            hh.head_name = chosen_head->full_name;
-            repository_.updateHousehold(hh);
         }
     }
 
+    // Update the old resident before assigning a new head.
     res.status = target_status;
-    repository_.updateResident(res);
+
+    if (!repository_.updateResident(res)) {
+        return Result::fail("Khong the cap nhat trang thai nhan khau.", ErrorCode::kInternalError);
+    }
+
+    // Assign the new household head.
+    if (chosen_head.has_value()) {
+        chosen_head->relation_to_head = "Chu ho";
+
+        if (!repository_.updateResident(chosen_head.value())) {
+            return Result::fail("Khong the cap nhat chu ho moi.", ErrorCode::kInternalError);
+        }
+
+        hh.head_name = chosen_head->full_name;
+
+        if (!repository_.updateHousehold(hh)) {
+            return Result::fail("Khong the cap nhat ho gia dinh.", ErrorCode::kInternalError);
+        }
+    }
 
     std::string actor = "system";
     auto sess = auth_service_.getSessionInfo(session_token);
@@ -681,10 +698,9 @@ Result HouseholdService::recordResidentMoveOut(std::string_view session_token,
     if (trimCopy(destination_address).empty()) {
         return Result::fail("Vui long nhap noi chuyen den.", ErrorCode::kInvalidInput);
     }
-    return handleResidentLifecycleExit(session_token, resident_id, ResidentStatus::kMovedOut,
-                                       ResidentLifecycleEventType::kMoveOut, move_out_date,
-                                       destination_address, std::nullopt, new_head_resident_id,
-                                       now);
+    return handleResidentLifecycleExit(
+        session_token, resident_id, ResidentStatus::kMovedOut, ResidentLifecycleEventType::kMoveOut,
+        move_out_date, destination_address, std::nullopt, new_head_resident_id, now);
 }
 
 Result HouseholdService::recordResidentDeath(std::string_view session_token,
@@ -715,8 +731,7 @@ Result HouseholdService::getResidentLifecycleEventsAuthorized(
     return Result::ok();
 }
 
-std::vector<Resident>
-HouseholdService::getResidingResidents(std::string_view apartment_code) const
+std::vector<Resident> HouseholdService::getResidingResidents(std::string_view apartment_code) const
 {
     std::vector<Resident> result;
     auto all_residents = repository_.findResidentsByApartment(trimCopy(apartment_code));

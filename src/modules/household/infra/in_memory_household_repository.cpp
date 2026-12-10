@@ -123,25 +123,50 @@ std::uint64_t InMemoryHouseholdRepository::addResident(std::string_view apartmen
 
 bool InMemoryHouseholdRepository::updateResident(const Resident& updated_resident)
 {
+    const auto is_residing_head = [](const Resident& resident) {
+        std::string relation = trimCopy(resident.relation_to_head);
+
+        for (char& ch : relation) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+
+        return resident.status == ResidentStatus::kResiding &&
+               (relation == "chu ho" || relation == "chủ hộ" || relation == "chuho");
+    };
+
     for (auto& [apt_code, hh] : households_) {
         for (Resident& res : hh.residents) {
             if (res.resident_id == updated_resident.resident_id) {
+
+                // Prevent two residing heads in the same household.
+                if (is_residing_head(updated_resident)) {
+                    for (const Resident& other : hh.residents) {
+                        if (other.resident_id != res.resident_id && is_residing_head(other)) {
+                            return false;
+                        }
+                    }
+                }
+
                 if (!res.cccd.empty()) {
                     cccd_index_.erase(res.cccd);
                 }
+
                 if (!updated_resident.cccd.empty()) {
                     cccd_index_[updated_resident.cccd] = updated_resident.resident_id;
                 }
+
                 res.full_name = updated_resident.full_name;
                 res.birth_date = updated_resident.birth_date;
                 res.gender = updated_resident.gender;
                 res.relation_to_head = updated_resident.relation_to_head;
                 res.cccd = updated_resident.cccd;
                 res.status = updated_resident.status;
+
                 return true;
             }
         }
     }
+
     return false;
 }
 
