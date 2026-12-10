@@ -117,6 +117,21 @@ int calculateAgeYears(const YmdDate& birth_date, const YmdDate& current_date)
     }
     return age;
 }
+YmdDate getCurrentDate(TimePoint now)
+{
+    using namespace std::chrono;
+
+    // Vietnam local date (UTC+7).
+    const auto local_day = floor<days>(now + hours{7});
+    const year_month_day date{local_day};
+
+    return YmdDate{
+        static_cast<int>(date.year()),
+        static_cast<int>(static_cast<unsigned>(date.month())),
+        static_cast<int>(static_cast<unsigned>(date.day()))
+    };
+}
+
 
 std::string formatTimePoint(TimePoint tp)
 {

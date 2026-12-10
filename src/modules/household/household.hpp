@@ -35,12 +35,12 @@ public:
     // US-04: Add, update, and remove residents within a household
     Result addResident(std::string_view session_token, std::string_view apartment_code,
                        const ResidentInput& input,
-                       const YmdDate& current_date = YmdDate{2026, 11, 26},
+                       const YmdDate& current_date = getCurrentDate(),
                        TimePoint now = std::chrono::system_clock::now());
 
     Result updateResident(std::string_view session_token, std::uint64_t resident_id,
                           const ResidentInput& updated_input,
-                          const YmdDate& current_date = YmdDate{2026, 11, 26},
+                          const YmdDate& current_date = getCurrentDate(),
                           TimePoint now = std::chrono::system_clock::now());
 
     Result removeResident(std::string_view session_token, std::uint64_t resident_id,
@@ -49,7 +49,7 @@ public:
     // US-17: Record newborn birth, resident move-out, and resident death
     Result recordNewbornBirth(std::string_view session_token, std::string_view apartment_code,
                               const NewbornInput& input,
-                              const YmdDate& current_date = YmdDate{2026, 11, 26},
+                              const YmdDate& current_date = getCurrentDate(),
                               TimePoint now = std::chrono::system_clock::now());
 
     Result recordResidentMoveOut(
@@ -60,7 +60,7 @@ public:
 
     Result recordResidentDeath(
         std::string_view session_token, std::uint64_t resident_id, std::string_view death_date,
-        const YmdDate& current_date = YmdDate{2026, 11, 26},
+        const YmdDate& current_date = getCurrentDate(),
         std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
         TimePoint now = std::chrono::system_clock::now());
 
