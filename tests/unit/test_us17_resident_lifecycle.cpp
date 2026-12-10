@@ -177,6 +177,33 @@ void testUs17Scenarios()
     assert(new_head->relation_to_head == "Chu ho");
 
     std::cout << "[PASS] Household head transition completed.\n";
+    // Regression: Only residing residents appear in the API list.
+    auto resident_list = controller.handleListResidents(
+        "tok_bqt", "1601", t0);
+
+    assert(resident_list.success);
+    assert(resident_list.status_code == 200);
+    assert(resident_list.data.has_value());
+    assert(resident_list.data->size() == 2);
+
+    for (const Resident& resident : *resident_list.data) {
+        assert(resident.status == ResidentStatus::kResiding);
+        assert(resident.resident_id != head_id);
+        assert(resident.resident_id != son_id);
+    }
+
+    // Historical resident data must be preserved.
+    assert(repo.findResidentById(head_id).has_value());
+    assert(repo.findResidentById(son_id).has_value());
+
+    assert(repo.findResidentById(head_id)->status ==
+           ResidentStatus::kDeceased);
+
+    assert(repo.findResidentById(son_id)->status ==
+           ResidentStatus::kMovedOut);
+
+    std::cout << "[PASS] Active resident list filtered correctly.\n";
+
 
     // US-17 Scenario 6: Query event history by resident shows event type, date occurred, and actor
     auto s6_events = controller.handleGetResidentLifecycleEvents("tok_bqt", head_id, t0);
