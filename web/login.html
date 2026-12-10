@@ -60,6 +60,7 @@
         <p><a href="/fees.html">Danh mục khoản thu</a></p>
         <p><a href="/invoices.html">Thông báo phí</a></p>
         <p><a href="/reports.html">Báo cáo thu và công nợ</a></p>
+        <p id="residency-report-link"><a href="/residency-report.html">Báo cáo nhân khẩu</a></p>
         <details id="profile">
             <summary>Thông tin cá nhân</summary>
             <form id="profile-form">
@@ -139,6 +140,7 @@
         login.hidden = true;
         registration.hidden = true;
         codePanel.hidden = data.role !== 'BQT';
+        document.querySelector('#residency-report-link').hidden = data.role !== 'BQT';
         home.hidden = false;
         message.textContent = '';
     }

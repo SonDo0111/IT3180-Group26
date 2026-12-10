@@ -19,6 +19,8 @@ add_library(apartment_core
     src/modules/report/report.cpp
     src/modules/report/api/report_controller.cpp
     src/modules/report/financial_report.cpp
+    src/modules/report/xlsx.cpp
+    src/modules/report/residency_report.cpp
     src/modules/fee/fee.cpp
     src/modules/payment/payment.cpp
 )
@@ -102,6 +104,8 @@ if(IT3180_BUILD_SERVER)
         src/modules/payment/api/invoice_routes.cpp
         src/modules/payment/infra/pg_invoice_repository.cpp
         src/modules/report/api/financial_report_routes.cpp
+        src/modules/report/api/residency_report_routes.cpp
+        src/modules/report/infra/pg_residency_report_repository.cpp
         src/modules/report/infra/pg_financial_report_repository.cpp
         src/modules/household/api/household_routes.cpp
         src/modules/household/infra/pg_household_repository.cpp

@@ -7,12 +7,14 @@ with_reports=no
 with_households=no
 with_profile=no
 with_transitions=no
+with_residency_report=no
 for option in "$@"; do
     case "$option" in
         --with-reports) with_reports=yes ;;
         --with-households) with_households=yes ;;
         --with-profile) with_profile=yes ;;
         --with-transitions) with_transitions=yes; with_households=yes ;;
+        --with-residency-report) with_residency_report=yes; with_transitions=yes; with_households=yes ;;
         *) exit 2 ;;
     esac
 done
@@ -87,6 +89,7 @@ if [[ "$with_profile" == yes ]]; then
     json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["email"] == ""'
     echo '[PASS] US-16 profile, validation, identity and isolation'
 fi
+
 generate() {
     request 200 -b "$work/treasurer" -H "$header" -d "{\"period\":\"$1\"}" "$root/invoices/generate"
     request 200 -b "$work/admin" "$root/invoices?period=$1"
@@ -236,4 +239,21 @@ if [[ "$with_transitions" == yes ]]; then
     request 200 -b "$work/admin" "$root/households/0601/payments"
     json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]'
     echo '[PASS] US-18 household split, arrears confirmation, history and inclusive final billing day'
+fi
+
+if [[ "$with_residency_report" == yes ]]; then
+    request 403 -b "$work/treasurer" "$root/reports/residency?period=2026"
+    request 400 -b "$work/admin" "$root/reports/residency?period=2026-Q5"
+    request 200 -b "$work/admin" "$root/reports/residency?period=2026-10"
+    json 'import json,sys; x=json.load(open(sys.argv[1]))["data"]; assert x["households"] == 2 and x["temporary_absence_count"] == 1 and any(r["apartment_code"]=="0602" and r["full_name"]=="Vũ Thị Mai" for r in x["residents"])'
+    for period in 2026-Q4 2026; do
+        request 200 -b "$work/admin" "$root/reports/residency?period=$period"
+        json 'import json,sys; x=json.load(open(sys.argv[1]))["data"]; assert x["households"] == 3 and any(r["type"]=="Tách hộ" for r in x["changes"])'
+    done
+    request 200 -b "$work/admin" "$root/reports/residency?period=2025"
+    json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["empty"]'
+    request 404 -b "$work/admin" "$root/reports/residency/export?period=2025"
+    request 200 -b "$work/admin" "$root/reports/residency/export?period=2026-10"
+    json 'import sys,zipfile,xml.etree.ElementTree as E; workbook=zipfile.ZipFile(sys.argv[1]); assert workbook.testzip() is None; sheet=E.fromstring(workbook.read("xl/worksheets/sheet1.xml")); cells=[x.text for x in sheet.iter()]; assert "Số nhân khẩu" in cells and "0602" in cells and "Tạm vắng" in cells'
+    echo '[PASS] US-06 residency reports with authorization, month/quarter/year, historical split and valid XLSX'
 fi

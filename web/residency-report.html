@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Báo cáo nhân khẩu | BlueMoon</title>
+    <link rel="stylesheet" href="/household/style.css">
+</head>
+<body>
+<header><h1>Báo cáo nhân khẩu</h1><nav><a href="/">Màn hình chính</a></nav></header>
+<main>
+    <form id="filters" class="card bar">
+        <label>Kỳ báo cáo
+            <input id="period" placeholder="2026-12" pattern="[0-9]{4}(-([0-9]{2}|Q[1-4]))?" required>
+        </label>
+        <span>Ví dụ 2026-12, 2026-Q4 hoặc 2026</span>
+        <button class="btn" type="submit">Xem báo cáo</button>
+        <a class="btn ghost" id="download" hidden>Tải Excel</a>
+    </form>
+    <p id="status" role="status"></p>
+    <section id="report" hidden>
+        <div class="card" id="totals"></div>
+        <section class="card">
+            <h2>Danh sách nhân khẩu</h2>
+            <table><thead><tr><th>Căn hộ</th><th>Họ tên</th><th>Trạng thái</th></tr></thead>
+                <tbody id="residents"></tbody></table>
+        </section>
+        <section class="card">
+            <h2>Biến động trong kỳ</h2>
+            <table><thead><tr><th>Căn hộ</th><th>Họ tên</th><th>Biến động</th><th>Từ ngày</th><th>Đến ngày</th></tr></thead>
+                <tbody id="changes"></tbody></table>
+        </section>
+    </section>
+</main>
+<script>
+    const el = id => document.getElementById(id);
+    const endpoint = '/api/reports/residency';
+    const month = new Intl.DateTimeFormat('en-CA', {timeZone: 'Asia/Ho_Chi_Minh', year: 'numeric', month: '2-digit'}).formatToParts();
+    el('period').value = month.find(p => p.type === 'year').value + '-' + month.find(p => p.type === 'month').value;
+    function renderRows(id, rows, keys) {
+        const table = el(id);
+        table.replaceChildren();
+        for (const row of rows) {
+            const element = table.insertRow();
+            for (const key of keys) element.insertCell().textContent = row[key] || '—';
+        }
+        if (!rows.length) {
+            const cell = table.insertRow().insertCell();
+            cell.colSpan = keys.length;
+            cell.textContent = 'Không có dữ liệu';
+        }
+    }
+    el('filters').addEventListener('submit', async event => {
+        event.preventDefault();
+        const button = event.currentTarget.querySelector('button');
+        button.disabled = true;
+        const query = '?period=' + encodeURIComponent(el('period').value.trim());
+        el('status').textContent = 'Đang tải…';
+        el('report').hidden = true;
+        el('download').hidden = true;
+        try {
+            const response = await fetch(endpoint + query);
+            if (response.status === 401) { location.href = '/'; return; }
+            const body = await response.json();
+            if (!response.ok) throw new Error(body.message);
+            if (body.data.empty) { el('status').textContent = body.message; return; }
+            const data = body.data;
+            el('status').textContent = '';
+            el('totals').textContent = `Số hộ: ${data.households} · Số nhân khẩu: ${data.resident_count} · Tạm trú: ${data.temporary_stay_count} · Tạm vắng: ${data.temporary_absence_count}`;
+            renderRows('residents', data.residents, ['apartment_code','full_name','status']);
+            renderRows('changes', data.changes, ['apartment_code','full_name','type','start_date','end_date']);
+            el('report').hidden = false;
+            el('download').href = endpoint + '/export' + query;
+            el('download').hidden = false;
+        } catch (error) { el('status').textContent = error.message; }
+        finally { button.disabled = false; }
+    });
+</script>
+</body>
+</html>

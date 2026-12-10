@@ -7,6 +7,8 @@
 #include "modules/payment/api/invoice_routes.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 #include "modules/report/api/financial_report_routes.hpp"
+#include "modules/report/api/residency_report_routes.hpp"
+#include "modules/report/infra/pg_residency_report_repository.hpp"
 #include "modules/report/infra/pg_financial_report_repository.hpp"
 #include "modules/report/infra/invoice_payment_history_provider.hpp"
 
@@ -172,6 +174,8 @@ int main()
     InvoicePaymentHistoryProvider payment_history(invoice_repository);
     PgFinancialReportRepository report_repository(database_url);
     FinancialReportService reports(auth, report_repository);
+    PgResidencyReportRepository residency_repository(database_url);
+    ResidencyReportService residency(auth,residency_repository);
     crow::SimpleApp app;
 
     CROW_ROUTE(app, "/")([] { return webPage("web/login.html"); });
@@ -179,6 +183,7 @@ int main()
     CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
     CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });
+    CROW_ROUTE(app, "/residency-report.html")([] { return webPage("web/residency-report.html"); });
     CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
     CROW_ROUTE(app, "/household/style.css")([] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
     CROW_ROUTE(app, "/household/api.js")([] { return webPage("web/household/api.js", "text/javascript; charset=utf-8"); });
@@ -186,6 +191,7 @@ int main()
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
     registerFinancialReportRoutes(app, reports, sessionToken);
+    registerResidencyReportRoutes(app, residency, sessionToken);
     registerHouseholdRoutes(app, auth, payment_history, database_url, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
