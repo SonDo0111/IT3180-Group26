@@ -9,9 +9,10 @@ const MSG = {
 };
 
 class ApiErr extends Error {
-    constructor(status, message) {
+    constructor(status, message, data = null) {
         super(message);
         this.status = status;
+        this.data = data;
     }
 }
 
@@ -47,7 +48,7 @@ async function req(method, path, body) {
     }
     if (!r.ok) {
         const m = d && (d.message || d.error);
-        throw new ApiErr(r.status, typeof m === 'string' ? m : MSG[r.status] || 'Có lỗi xảy ra');
+        throw new ApiErr(r.status, typeof m === 'string' ? m : MSG[r.status] || 'Có lỗi xảy ra', d?.data);
     }
     return d?.data ?? d;
 }
@@ -61,6 +62,8 @@ const api = {
     createHousehold: (b) => req('POST', '/households', b),
     household: (c) => req('GET', '/households/' + enc(c)),
     updateHousehold: (c, b) => req('PUT', '/households/' + enc(c), b),
+    moveOut: (c, b) => req('POST', '/households/' + enc(c) + '/move-out', b),
+    split: (c, b) => req('POST', '/households/' + enc(c) + '/split', b),
     history: (c) => req('GET', '/households/' + enc(c) + '/history'),
     residents: (c, archived = false) => req('GET', '/households/' + enc(c) + '/residents' + (archived ? '?include_inactive=1' : '')),
     payments: (c) => req('GET', '/households/' + enc(c) + '/payments'),

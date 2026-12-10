@@ -13,6 +13,7 @@ add_library(apartment_core
     src/core/types.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
+    src/modules/household/household_transitions.cpp
     src/modules/household/api/household_controller.cpp
     src/modules/report/infra/in_memory_payment_history_provider.cpp
     src/modules/report/report.cpp

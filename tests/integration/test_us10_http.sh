@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Kiểm thử bằng CSDL tạm bên trong PostgreSQL của Docker Compose local.
 set -euo pipefail
-server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server [--with-reports] [--with-households] [--with-profile]}
+server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server [options]}
 shift
 with_reports=no
 with_households=no
 with_profile=no
+with_transitions=no
 for option in "$@"; do
     case "$option" in
         --with-reports) with_reports=yes ;;
         --with-households) with_households=yes ;;
         --with-profile) with_profile=yes ;;
+        --with-transitions) with_transitions=yes; with_households=yes ;;
         *) exit 2 ;;
     esac
 done
@@ -199,4 +201,39 @@ if [[ "$with_households" == yes ]]; then
     request 200 -b "$work/admin" "$root/households/0602/history"
     json 'import json,sys; assert [(r["old_area_m2"],r["new_area_m2"]) for r in json.load(open(sys.argv[1]))["data"]] == [(82,83)]'
     echo '[PASS] US-03/04/05/11/17 household, residents, permissions, search and lifecycle'
+fi
+
+if [[ "$with_transitions" == yes ]]; then
+    request 201 -b "$work/admin" -H "$header" -d '{"full_name":"Phạm Đức","birth_date":"1990-01-02","gender":"Nam","relation_to_head":"Khac","cccd":"001090099992"}' "$root/households/0602/residents"
+    request 200 -b "$work/admin" "$root/households/0602/residents"
+    remaining=$(json 'import json,sys; print(next(r["resident_id"] for r in json.load(open(sys.argv[1]))["data"] if r["relation_to_head"]=="Khac"))')
+    split="{\"apartment_code\":\"0603\",\"floor\":6,\"area_m2\":75,\"phone_number\":\"0933444556\",\"move_in_date\":\"2026-12-03\",\"resident_ids\":[$successor],\"new_head_resident_id\":$successor,\"remaining_head_resident_id\":$remaining}"
+    request 409 -b "$work/admin" -H "$header" -d "${split/0603/0601}" "$root/households/0602/split"
+    request 201 -b "$work/admin" -H "$header" -d "$split" "$root/households/0602/split"
+    request 200 -b "$work/admin" "$root/households/0603/residents"
+    json "import json,sys; assert [(r['resident_id'],r['relation_to_head']) for r in json.load(open(sys.argv[1]))['data']] == [($successor,'Chu ho')]"
+    request 200 -b "$work/admin" "$root/households/0602"
+    json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["head_name"] == "Phạm Đức"'
+
+    move='{"move_out_date":"2026-12-20","reason":"Chuyển chỗ ở"}'
+    # Dùng ngày đã qua để test độc lập với ngày chạy trên máy.
+    move=${move/2026-12-20/2026-12-08}
+    request 403 -b "$work/treasurer" -H "$header" -d "$move" "$root/households/0603/move-out"
+    request 200 -b "$work/admin" -H "$header" -d "$move" "$root/households/0603/move-out"
+    request 200 -b "$work/admin" "$root/households/0603/residents?include_inactive=1"
+    json 'import json,sys; assert [r["status"] for r in json.load(open(sys.argv[1]))["data"]] == ["MOVED_OUT"]'
+    request 409 -b "$work/admin" -X PUT -H "$header" -d "$household" "$root/households/0603"
+    generate 2026-12
+    generate 2027-02
+    test "$(sql -c "SELECT occupied_days || '/' || period_days FROM invoices WHERE apartment_code='0603' AND period_start='2026-12-01'")" = '6/31'
+    test "$(sql -c "SELECT count(*) FROM invoices WHERE apartment_code='0603' AND period_start='2027-02-01'")" = 0
+
+    move_owed='{"move_out_date":"2026-12-08","reason":"Chuyển chỗ ở"}'
+    request 409 -b "$work/admin" -H "$header" -d "$move_owed" "$root/households/0601/move-out"
+    owed=$(json 'import json,sys; debt=json.load(open(sys.argv[1]))["data"]["outstanding_vnd"]; assert debt>0; print(debt)')
+    request 409 -b "$work/admin" -H "$header" -d "${move_owed%?},\"confirmed_debt_vnd\":0}" "$root/households/0601/move-out"
+    request 200 -b "$work/admin" -H "$header" -d "${move_owed%?},\"confirmed_debt_vnd\":$owed}" "$root/households/0601/move-out"
+    request 200 -b "$work/admin" "$root/households/0601/payments"
+    json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]'
+    echo '[PASS] US-18 household split, arrears confirmation, history and inclusive final billing day'
 fi
