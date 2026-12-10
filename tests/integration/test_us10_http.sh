@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Kiểm thử bằng CSDL tạm bên trong PostgreSQL của Docker Compose local.
 set -euo pipefail
-server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server [--with-reports] [--with-households]}
+server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server [--with-reports] [--with-households] [--with-profile]}
 shift
 with_reports=no
 with_households=no
+with_profile=no
 for option in "$@"; do
     case "$option" in
         --with-reports) with_reports=yes ;;
         --with-households) with_households=yes ;;
+        --with-profile) with_profile=yes ;;
         *) exit 2 ;;
     esac
 done
@@ -68,6 +70,21 @@ json() {
 header='Content-Type: application/json'
 request 200 -c "$work/admin" -H "$header" -d '{"username":"admin","password":"Admin@123"}' "$root/auth/login"
 request 200 -c "$work/treasurer" -H "$header" -d '{"username":"thuquy01","password":"Thuquy@123"}' "$root/auth/login"
+if [[ "$with_profile" == yes ]]; then
+    request 401 "$root/auth/profile"
+    request 200 -b "$work/admin" "$root/auth/profile"
+    json 'import json,sys; p=json.load(open(sys.argv[1]))["data"]; assert (p["username"],p["role"],p["email"]) == ("admin","BQT","")'
+    request 400 -b "$work/treasurer" -X PUT -H "$header" -d '{"full_name":" ","phone":"","email":""}' "$root/auth/profile"
+    request 400 -b "$work/treasurer" -X PUT -H "$header" -d '{"full_name":"Thủ quỹ","phone":"123","email":""}' "$root/auth/profile"
+    request 400 -b "$work/treasurer" -X PUT -H "$header" -d '{"full_name":"Thủ quỹ","phone":"","email":"a@domain"}' "$root/auth/profile"
+    request 400 -b "$work/treasurer" -X PUT -H "$header" -d '{"full_name":"Thủ quỹ","phone":"","email":"","role":"BQT"}' "$root/auth/profile"
+    request 200 -b "$work/treasurer" -X PUT -H "$header" -d '{"full_name":"Thủ quỹ","phone":"0987654321","email":"quy+test@example.vn"}' "$root/auth/profile"
+    request 200 -b "$work/treasurer" "$root/auth/profile"
+    json 'import json,sys; p=json.load(open(sys.argv[1]))["data"]; assert (p["username"],p["role"],p["full_name"],p["phone"],p["email"]) == ("thuquy01","THU_QUY","Thủ quỹ","0987654321","quy+test@example.vn")'
+    request 200 -b "$work/admin" "$root/auth/profile"
+    json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["email"] == ""'
+    echo '[PASS] US-16 profile, validation, identity and isolation'
+fi
 generate() {
     request 200 -b "$work/treasurer" -H "$header" -d "{\"period\":\"$1\"}" "$root/invoices/generate"
     request 200 -b "$work/admin" "$root/invoices?period=$1"

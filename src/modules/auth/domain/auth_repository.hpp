@@ -35,6 +35,18 @@ struct RegistrationRequest {
     std::string code;
 };
 
+struct AccountContact {
+    std::string full_name;
+    std::string phone;
+    std::string email;
+};
+
+struct AccountProfile {
+    std::string username;
+    Role role;
+    AccountContact contact;
+};
+
 // A unit of work: all changes commit together, or roll back on destruction.
 class IAuthTransaction {
 public:
@@ -42,6 +54,8 @@ public:
     virtual std::optional<AuthAccount> findAccount(std::string_view username) = 0;
     virtual void updateAccount(const AuthAccount& account, TimePoint now) = 0;
     virtual void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint now) = 0;
+    virtual std::optional<AccountContact> findContact(std::string_view username) = 0;
+    virtual void updateContact(std::string_view username, const AccountContact& contact) = 0;
     virtual std::string issueRegistrationCode(std::string_view issuer, Role role, TimePoint now) = 0;
     virtual bool useRegistrationCode(std::string_view code, Role role, TimePoint now) = 0;
     virtual bool insertAccount(const RegistrationRequest& request, std::string_view hash) = 0;
