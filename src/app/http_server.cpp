@@ -5,6 +5,8 @@
 #include "modules/fee/infra/pg_fee_repository.hpp"
 #include "modules/payment/api/invoice_routes.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
+#include "modules/report/api/financial_report_routes.hpp"
+#include "modules/report/infra/pg_financial_report_repository.hpp"
 
 #include <crow.h>
 #include <charconv>
@@ -106,14 +108,18 @@ int main()
     FeeService fees(auth, fee_repository);
     PgInvoiceRepository invoice_repository(database_url);
     InvoiceService invoices(auth, invoice_repository);
+    PgFinancialReportRepository report_repository(database_url);
+    FinancialReportService reports(auth, report_repository);
     crow::SimpleApp app;
 
     CROW_ROUTE(app, "/")([] { return htmlPage("web/login.html"); });
     CROW_ROUTE(app, "/login.html")([] { return htmlPage("web/login.html"); });
     CROW_ROUTE(app, "/fees.html")([] { return htmlPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return htmlPage("web/invoices.html"); });
+    CROW_ROUTE(app, "/reports.html")([] { return htmlPage("web/reports.html"); });
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
+    registerFinancialReportRoutes(app, reports, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
             return repository.ping() ? jsonResponse(200, "Database ready.")
