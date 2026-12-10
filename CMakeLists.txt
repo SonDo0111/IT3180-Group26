@@ -17,6 +17,7 @@ add_library(apartment_core
     src/modules/report/infra/in_memory_payment_history_provider.cpp
     src/modules/report/report.cpp
     src/modules/report/api/report_controller.cpp
+    src/modules/report/financial_report.cpp
     src/modules/fee/fee.cpp
     src/modules/payment/payment.cpp
 )
@@ -99,6 +100,8 @@ if(IT3180_BUILD_SERVER)
         src/modules/fee/infra/pg_fee_repository.cpp
         src/modules/payment/api/invoice_routes.cpp
         src/modules/payment/infra/pg_invoice_repository.cpp
+        src/modules/report/api/financial_report_routes.cpp
+        src/modules/report/infra/pg_financial_report_repository.cpp
     )
     target_link_libraries(apartment_server PRIVATE apartment_auth_infra Crow::Crow pqxx)
 

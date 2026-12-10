@@ -54,6 +54,8 @@ thư mục repo trên WSL:
 
 ```sh
 bash tests/integration/test_us10_http.sh "$HOME/build/it3180-server/apartment_server"
+# Thêm kiểm tra báo cáo US-12 trên cùng bộ dữ liệu, nếu đã có module Report:
+bash tests/integration/test_us10_http.sh "$HOME/build/it3180-server/apartment_server" --with-reports
 ```
 
 Script cần `curl` và `python3`. Nó chạy các migration và nạp tài khoản mẫu vào
