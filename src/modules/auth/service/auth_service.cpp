@@ -181,6 +181,16 @@ Result AuthService::logout(std::string_view session_id, TimePoint now)
     return Result::ok("Logged out successfully.");
 }
 
+namespace {
+
+bool isSessionExpired(const Session& session, TimePoint now)
+{
+    return (now - session.last_activity_at) > AuthService::kSessionIdleTimeout ||
+           (now - session.started_at) > AuthService::kSessionAbsoluteTimeout;
+}
+
+} // namespace
+
 Result AuthService::authorizeAction(std::string_view session_token, Permission required_permission,
                                     TimePoint now)
 {
@@ -195,7 +205,7 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
     }
 
     Session session = *session_opt;
-    if ((now - session.last_activity_at) > kSessionIdleTimeout) {
+    if (isSessionExpired(session, now)) {
         session.status = SessionStatus::Expired;
         session.ended_at = now;
         (void)repo_.updateSession(session);
@@ -231,7 +241,7 @@ std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_
         return std::nullopt;
     }
 
-    if ((now - session_opt->last_activity_at) > kSessionIdleTimeout) {
+    if (isSessionExpired(*session_opt, now)) {
         return std::nullopt;
     }
 

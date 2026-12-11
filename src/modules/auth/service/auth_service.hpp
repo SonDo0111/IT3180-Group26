@@ -23,6 +23,7 @@ public:
     static constexpr std::chrono::minutes kFailureWindow{15};
     static constexpr std::chrono::minutes kLockoutDuration{15};
     static constexpr std::chrono::minutes kSessionIdleTimeout{30};
+    static constexpr std::chrono::hours kSessionAbsoluteTimeout{8};
 
     AuthService(IAuthRepository& repo, IPasswordHasher& hasher);
 

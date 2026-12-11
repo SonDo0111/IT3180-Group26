@@ -4,7 +4,9 @@
 #include <cmath>
 #include <ctime>
 #include <iomanip>
+#include <optional>
 #include <sstream>
+#include <string_view>
 
 namespace it3180 {
 
@@ -381,9 +383,20 @@ std::string roleToString(Role role)
         case Role::BQT:
             return "BQT";
         case Role::ThuQuy:
-            return "ThuQuy";
+            return "THU_QUY";
     }
     return "Unknown";
+}
+
+std::optional<Role> parseRole(std::string_view input)
+{
+    if (input == "BQT") {
+        return Role::BQT;
+    }
+    if (input == "THU_QUY") {
+        return Role::ThuQuy;
+    }
+    return std::nullopt;
 }
 
 int errorCodeToHttpStatus(ErrorCode code, int success_status)

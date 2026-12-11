@@ -11,7 +11,9 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(apartment_core
     src/core/types.cpp
+    src/core/db/pg_database.cpp
     src/modules/auth/infra/bcrypt_password_hasher.cpp
+    src/modules/auth/infra/pg_auth_repository.cpp
     src/modules/auth/service/auth_service.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
@@ -24,7 +26,13 @@ add_library(apartment_core
 target_include_directories(apartment_core PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
-target_link_libraries(apartment_core PRIVATE crypt)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(PQXX REQUIRED IMPORTED_TARGET libpqxx)
+
+target_link_libraries(apartment_core
+    PUBLIC PkgConfig::PQXX
+    PRIVATE crypt
+)
 
 add_executable(apartment_management
     src/app/main.cpp
@@ -46,6 +54,14 @@ add_executable(auth_unit_tests
 target_link_libraries(auth_unit_tests PRIVATE apartment_core)
 
 add_test(NAME US01_Auth_UnitTests COMMAND auth_unit_tests)
+
+add_executable(auth_pg_integration_tests
+    tests/integration/test_pg_auth_repository.cpp
+)
+target_link_libraries(auth_pg_integration_tests PRIVATE apartment_core)
+
+add_test(NAME US01_PgAuthRepository_IntegrationTests COMMAND auth_pg_integration_tests)
+
 add_executable(us05_unit_tests
     tests/unit/test_us05_temporary_residency.cpp
 )

@@ -1,0 +1,315 @@
+#include "core/db/pg_database.hpp"
+#include "core/types.hpp"
+#include "modules/auth/domain/auth_models.hpp"
+#include "modules/auth/infra/bcrypt_password_hasher.hpp"
+#include "modules/auth/infra/pg_auth_repository.hpp"
+#include "modules/auth/service/auth_service.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <iostream>
+#include <optional>
+#include <pqxx/pqxx>
+#include <source_location>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+
+namespace {
+
+using namespace it3180;
+using namespace it3180::auth;
+using namespace std::chrono_literals;
+
+// Always active even under -DNDEBUG (Release builds), unlike <cassert>.
+void expect(bool condition, std::string_view expr = "check failed",
+            std::source_location loc = std::source_location::current())
+{
+    if (!condition) {
+        throw std::runtime_error(std::string{loc.file_name()} + ":" + std::to_string(loc.line()) +
+                                 " expectation failed: " + std::string{expr});
+    }
+}
+
+void cleanupTestAccounts(PgDatabase& db)
+{
+    pqxx::connection conn = db.openConnection();
+    pqxx::work tx{conn};
+    (void)tx.exec("DELETE FROM login_history "
+                  "WHERE LOWER(attempted_username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\'");
+    (void)tx.exec("DELETE FROM sessions WHERE account_id IN "
+                  "(SELECT id FROM accounts "
+                  "WHERE LOWER(username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\')");
+    (void)tx.exec(
+        "DELETE FROM accounts WHERE LOWER(username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\'");
+    tx.commit();
+}
+
+struct ScopedDbCleanup {
+    PgDatabase& db;
+    explicit ScopedDbCleanup(PgDatabase& database) : db(database) { cleanupTestAccounts(db); }
+    ~ScopedDbCleanup()
+    {
+        try {
+            cleanupTestAccounts(db);
+        }
+        catch (...) {
+        }
+    }
+};
+
+std::int64_t insertFixtureAccount(PgDatabase& db, std::string_view username,
+                                  std::string_view password_hash, Role role,
+                                  std::string_view status = "ACTIVE", TimePoint now = {})
+{
+    pqxx::connection conn = db.openConnection();
+    pqxx::work tx{conn};
+    const auto now_us = timePointToEpochMicro(now);
+    pqxx::row row =
+        tx.exec("INSERT INTO accounts (username, password_hash, role, status, created_at, "
+                "updated_at) "
+                "VALUES ($1, $2, $3, $4, "
+                "TIMESTAMPTZ 'epoch' + ($5::BIGINT * INTERVAL '1 microsecond'), "
+                "TIMESTAMPTZ 'epoch' + ($5::BIGINT * INTERVAL '1 microsecond')) "
+                "RETURNING id",
+                pqxx::params{username, password_hash, roleToString(role), status, now_us})
+            .one_row();
+    const auto id = row["id"].as<std::int64_t>();
+    tx.commit();
+    return id;
+}
+
+std::string toUpperAscii(std::string s)
+{
+    for (char& ch : s) {
+        if (ch >= 'a' && ch <= 'z') {
+            ch = static_cast<char>(ch - ('a' - 'A'));
+        }
+    }
+    return s;
+}
+
+void testAccountQueriesAndOptimisticLocking(PgDatabase& db, PgAuthRepository& repo)
+{
+    const TimePoint t0 = TimePoint{1'765'000'000'123'456us};
+    const std::int64_t id =
+        insertFixtureAccount(db, "it_pg_test_Alpha", "$2b$04$dummyhash", Role::BQT, "ACTIVE", t0);
+
+    // 1. findAccountById (existing + missing)
+    const auto by_id = repo.findAccountById(id);
+    expect(by_id.has_value(), "findAccountById should find inserted account");
+    expect(by_id->id == id);
+    expect(by_id->username == "it_pg_test_Alpha");
+    expect(by_id->role == Role::BQT);
+    expect(by_id->status == AccountStatus::Active);
+    expect(by_id->failed_attempt_count == 0);
+    expect(!by_id->first_failed_attempt_at.has_value());
+    expect(!by_id->locked_until.has_value());
+    expect(by_id->version == 1);
+    expect(by_id->created_at == t0);
+    expect(by_id->updated_at == t0);
+
+    expect(!repo.findAccountById(-999999).has_value());
+
+    // 2. findAccountByUsername (case-insensitive match + missing)
+    const auto by_lower = repo.findAccountByUsername("it_pg_test_alpha");
+    expect(by_lower.has_value());
+    expect(by_lower->id == id);
+
+    const auto by_upper = repo.findAccountByUsername("IT_PG_TEST_ALPHA");
+    expect(by_upper.has_value());
+    expect(by_upper->id == id);
+
+    expect(!repo.findAccountByUsername("it_pg_test_nonexistent").has_value());
+
+    // 3. updateAccount (exact microsecond TIMESTAMPTZ round-trip + version increment)
+    Account updated = *by_id;
+    const TimePoint t_fail = t0 + 12'345'678us;
+    const TimePoint t_lock = t0 + 15min;
+    const TimePoint t_upd = t0 + 30'000'001us;
+    updated.status = AccountStatus::Locked;
+    updated.failed_attempt_count = 5;
+    updated.first_failed_attempt_at = t_fail;
+    updated.locked_until = t_lock;
+    updated.updated_at = t_upd;
+
+    const bool updated_ok = repo.updateAccount(updated);
+    expect(updated_ok, "updateAccount with matching version should succeed");
+
+    const auto reloaded = repo.findAccountById(id);
+    expect(reloaded.has_value());
+    expect(reloaded->status == AccountStatus::Locked);
+    expect(reloaded->failed_attempt_count == 5);
+    expect(reloaded->first_failed_attempt_at == t_fail);
+    expect(reloaded->locked_until == t_lock);
+    expect(reloaded->updated_at == t_upd);
+    expect(reloaded->version == 2);
+
+    // 4. Optimistic locking conflict: stale version (1) must return false and not overwrite
+    Account stale = *by_id;
+    stale.failed_attempt_count = 99;
+    const bool stale_ok = repo.updateAccount(stale);
+    expect(!stale_ok, "stale version update must fail");
+    expect(repo.findAccountById(id)->failed_attempt_count == 5);
+
+    // 5. DB CHECK constraint defense-in-depth: LOCKED with NULL locked_until throws & rolls back
+    Account invalid = *reloaded;
+    invalid.status = AccountStatus::Locked;
+    invalid.locked_until = std::nullopt;
+    bool threw_check_violation = false;
+    try {
+        (void)repo.updateAccount(invalid);
+    }
+    catch (const pqxx::check_violation&) {
+        threw_check_violation = true;
+    }
+    expect(threw_check_violation, "LOCKED without locked_until must violate DB CHECK constraint");
+}
+
+void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& repo)
+{
+    const TimePoint t0 = TimePoint{1'765'100'000'654'321us};
+    const std::int64_t account_id = insertFixtureAccount(
+        db, "it_pg_test_session_user", "$2b$04$dummyhash", Role::ThuQuy, "ACTIVE", t0);
+
+    // 1. createSession + exact timestamp round-trip
+    const Session created = repo.createSession(account_id, t0);
+    expect(created.id.size() == 36);
+    expect(created.account_id == account_id);
+    expect(created.status == SessionStatus::Active);
+    expect(created.started_at == t0);
+    expect(created.last_activity_at == t0);
+    expect(!created.ended_at.has_value());
+
+    // 2. findSessionById: valid, missing valid UUID, malformed, uppercase, braced
+    const auto found = repo.findSessionById(created.id);
+    expect(found.has_value());
+    expect(found->id == created.id);
+    expect(found->started_at == t0);
+
+    expect(!repo.findSessionById("00000000-0000-4000-8000-000000000000").has_value());
+    expect(!repo.findSessionById("").has_value());
+    expect(!repo.findSessionById("garbage-token").has_value());
+    expect(!repo.findSessionById("{" + created.id + "}").has_value());
+    expect(!repo.findSessionById(toUpperAscii(created.id)).has_value());
+
+    // 3. updateSession: touch last_activity_at while ACTIVE
+    Session active = *found;
+    const TimePoint t1 = t0 + 5min;
+    active.last_activity_at = t1;
+    const bool touch_ok = repo.updateSession(active);
+    expect(touch_ok);
+    expect(repo.findSessionById(created.id)->last_activity_at == t1);
+
+    // 4. updateSession: transition ACTIVE -> LOGGED_OUT
+    Session ending = active;
+    const TimePoint t2 = t0 + 10min;
+    ending.status = SessionStatus::LoggedOut;
+    ending.ended_at = t2;
+    const bool logout_ok = repo.updateSession(ending);
+    expect(logout_ok);
+
+    const auto ended = repo.findSessionById(created.id);
+    expect(ended.has_value());
+    expect(ended->status == SessionStatus::LoggedOut);
+    expect(ended->ended_at == t2);
+
+    // 5. Zombie session resurrection defense: trying to set LOGGED_OUT back to ACTIVE must fail
+    Session zombie_attempt = *ended;
+    zombie_attempt.status = SessionStatus::Active;
+    zombie_attempt.ended_at = std::nullopt;
+    zombie_attempt.last_activity_at = t0 + 11min;
+    const bool zombie_ok = repo.updateSession(zombie_attempt);
+    expect(!zombie_ok, "terminated session must never transition back to ACTIVE");
+    expect(repo.findSessionById(created.id)->status == SessionStatus::LoggedOut);
+
+    // 6. Malformed session ID on updateSession returns false without throwing
+    Session bad_id = active;
+    bad_id.id = "not-a-uuid";
+    const bool bad_id_ok = repo.updateSession(bad_id);
+    expect(!bad_id_ok);
+}
+
+void testAppendLoginHistoryAndEndToEndAuthService(PgDatabase& db, PgAuthRepository& repo)
+{
+    BcryptPasswordHasher hasher{4};
+    AuthService service{repo, hasher};
+
+    const TimePoint t0 = TimePoint{1'765'200'000'000'000us};
+    const std::int64_t account_id = insertFixtureAccount(
+        db, "it_pg_test_e2e_admin", hasher.hash("Correct@123"), Role::BQT, "ACTIVE", t0);
+
+    // 1. Unknown username login writes NULL account_id audit row
+    const auto unknown_res =
+        service.login("it_pg_test_unknown_ghost", "Wrong@123", "127.0.0.1", t0);
+    expect(!unknown_res.success);
+    expect(unknown_res.error_code == AuthErrorCode::InvalidCredentials);
+
+    // 2. Valid login (case-insensitive) + RBAC + idle timeout
+    const auto login_res =
+        service.login("IT_PG_TEST_E2E_ADMIN", "Correct@123", "10.0.0.1", t0 + 1s);
+    expect(login_res.success);
+    expect(login_res.session_id.has_value());
+    expect(login_res.account_id == account_id);
+
+    const std::string token = *login_res.session_id;
+    const auto auth_ok = service.authorizeAction(token, Permission::ManageHousehold, t0 + 10min);
+    expect(auth_ok.success);
+
+    // Idle timeout (> 30 min since t0 + 10min) marks session EXPIRED in Postgres
+    const auto expired_res =
+        service.authorizeAction(token, Permission::ManageHousehold, t0 + 41min);
+    expect(!expired_res.success);
+    expect(expired_res.code == ErrorCode::kUnauthorized);
+    expect(repo.findSessionById(token)->status == SessionStatus::Expired);
+
+    // Verify login_history rows persisted in PostgreSQL
+    pqxx::connection conn = db.openConnection();
+    pqxx::read_transaction tx{conn};
+    const auto rows =
+        tx.exec("SELECT account_id, attempted_username, result, source_info "
+                "FROM login_history "
+                "WHERE LOWER(attempted_username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\' "
+                "ORDER BY id ASC");
+    expect(rows.size() == 2);
+    expect(rows[0]["account_id"].is_null());
+    expect(rows[0]["result"].as<std::string>() == "FAILED_INVALID_CREDENTIALS");
+    expect(rows[1]["account_id"].as<std::int64_t>() == account_id);
+    expect(rows[1]["result"].as<std::string>() == "SUCCESS");
+    expect(rows[1]["source_info"].as<std::string>() == "10.0.0.1");
+}
+
+} // namespace
+
+int main()
+{
+    // Security: require an explicit TEST_DATABASE_URL injected via environment; never hunt for
+    // relative .env files, never fall back to hardcoded credentials, and never touch DATABASE_URL.
+    const char* test_db_url = std::getenv("TEST_DATABASE_URL");
+    if (test_db_url == nullptr || *test_db_url == '\0') {
+        const char* require_pg = std::getenv("REQUIRE_PG_TESTS");
+        if (require_pg != nullptr && std::string_view{require_pg} == "1") {
+            std::cerr << "[FAIL] TEST_DATABASE_URL is not set.\n";
+            return 1;
+        }
+        std::cout << "[SKIP] TEST_DATABASE_URL not set; skipping live PostgreSQL tests.\n";
+        return 0;
+    }
+
+    PgDatabase db{test_db_url};
+    if (!db.ping()) {
+        std::cerr << "[FAIL] PostgreSQL is not reachable at TEST_DATABASE_URL.\n";
+        return 1;
+    }
+
+    ScopedDbCleanup cleanup{db};
+
+    PgAuthRepository repo{db};
+    testAccountQueriesAndOptimisticLocking(db, repo);
+    testSessionLifecycleAndZombiePrevention(db, repo);
+    testAppendLoginHistoryAndEndToEndAuthService(db, repo);
+
+    std::cout << "[PASS] All PgAuthRepository PostgreSQL integration tests passed!\n";
+    return 0;
+}

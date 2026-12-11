@@ -406,6 +406,30 @@ void testLogoutAndSessionIdleTimeout()
     assert(expired_session->status == SessionStatus::Expired);
     assert(expired_session->ended_at.has_value());
 
+    // Part C: Absolute timeout (>8h) expires session even when actively used (<30m between calls)
+    const LoginResult login3 = fx.service.login("admin", "Secret123!", std::nullopt, fx.now);
+    assert(login3.success && login3.session_id.has_value());
+
+    for (int step = 0; step < 24; ++step) {
+        fx.now += 20min; // 24 * 20m = 8h exact; each step stays within 30m idle window
+        const Result keep_alive =
+            fx.service.authorizeAction(*login3.session_id, Permission::ViewHousehold, fx.now);
+        assert(keep_alive.success);
+    }
+
+    // 1 minute past 8h absolute lifetime (only 1m idle!) -> rejected & marked Expired
+    fx.now += 1min;
+    assert(!fx.service.getSessionInfo(*login3.session_id, fx.now).has_value());
+    const Result auth_after_abs =
+        fx.service.authorizeAction(*login3.session_id, Permission::ViewHousehold, fx.now);
+    assert(!auth_after_abs.success);
+    assert(auth_after_abs.code == ErrorCode::kUnauthorized);
+
+    const auto abs_expired = fx.repo.findSessionById(*login3.session_id);
+    assert(abs_expired.has_value());
+    assert(abs_expired->status == SessionStatus::Expired);
+    assert(abs_expired->ended_at == fx.now);
+
     std::cout << "[PASS] testLogoutAndSessionIdleTimeout\n";
 }
 

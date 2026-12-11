@@ -16,7 +16,7 @@ namespace {
         return false;
     }
 
-    unsigned int diff = 0;
+    volatile unsigned int diff = 0;
     for (std::size_t i = 0; i < lhs.size(); ++i) {
         const auto a = static_cast<unsigned int>(static_cast<unsigned char>(lhs[i]));
         const auto b = static_cast<unsigned int>(static_cast<unsigned char>(rhs[i]));

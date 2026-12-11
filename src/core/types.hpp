@@ -79,6 +79,7 @@ int calculateAgeYears(const YmdDate& birth_date, const YmdDate& current_date);
 std::string formatTimePoint(TimePoint tp);
 bool hasPermission(Role role, Permission permission);
 std::string roleToString(Role role);
+std::optional<Role> parseRole(std::string_view input);
 int errorCodeToHttpStatus(ErrorCode code, int success_status = 200);
 
 } // namespace it3180
