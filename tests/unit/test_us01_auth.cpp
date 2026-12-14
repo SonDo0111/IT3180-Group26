@@ -8,12 +8,15 @@
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -38,14 +41,18 @@ public:
     bool verify(std::string_view plain_password, std::string_view password_hash) const override
     {
         ++verify_calls;
+        if (on_verify) {
+            on_verify();
+        }
         return password_hash == ("hash:" + std::string(plain_password));
     }
 
     mutable int verify_calls{0};
+    std::function<void()> on_verify{};
 };
 
 // In-memory repository mimicking PostgreSQL tables (accounts, sessions, login_history)
-// including optimistic locking on Account::version.
+// with staged Unit of Work transactions, RAII rollback, and optimistic locking.
 class FakeAuthRepository final : public IAuthRepository {
 public:
     // Helper for tests to insert accounts before calling AuthService.
@@ -77,43 +84,6 @@ public:
         return it->second;
     }
 
-    bool updateAccount(const Account& account) override
-    {
-        if (force_next_account_update_conflict) {
-            force_next_account_update_conflict = false;
-            return false;
-        }
-
-        auto it = accounts_by_id_.find(account.id);
-        if (it == accounts_by_id_.end()) {
-            return false;
-        }
-
-        // Optimistic locking check: mirrors `WHERE id = $1 AND version = $2` in SQL.
-        if (it->second.version != account.version) {
-            return false;
-        }
-
-        Account updated = account;
-        updated.version += 1;
-        it->second = updated;
-        return true;
-    }
-
-    Session createSession(std::int64_t account_id, TimePoint now) override
-    {
-        Session session{
-            .id = "sess-" + std::to_string(next_session_seq_++),
-            .account_id = account_id,
-            .status = SessionStatus::Active,
-            .started_at = now,
-            .last_activity_at = now,
-            .ended_at = std::nullopt,
-        };
-        sessions_by_id_[session.id] = session;
-        return session;
-    }
-
     std::optional<Session> findSessionById(std::string_view session_id) const override
     {
         auto it = sessions_by_id_.find(std::string(session_id));
@@ -123,34 +93,146 @@ public:
         return it->second;
     }
 
-    bool updateSession(const Session& session) override
-    {
-        auto it = sessions_by_id_.find(session.id);
-        if (it == sessions_by_id_.end()) {
-            return false;
-        }
-        it->second = session;
-        return true;
-    }
+    std::unique_ptr<IAuthWriteTransaction> beginWrite() override;
 
-    void appendLoginHistory(const LoginHistoryEntry& entry) override
+    // Helper for tests to simulate out-of-band account mutation (e.g., admin disabling account)
+    void setAccountStatus(std::int64_t account_id, AccountStatus status)
     {
-        LoginHistoryEntry stored = entry;
-        stored.id = static_cast<std::int64_t>(login_history.size() + 1);
-        login_history.push_back(std::move(stored));
+        auto it = accounts_by_id_.find(account_id);
+        assert(it != accounts_by_id_.end());
+        it->second.status = status;
+        it->second.version += 1;
     }
 
     // Test inspection & fault-injection fields
     std::vector<LoginHistoryEntry> login_history{};
     bool force_next_account_update_conflict{false};
+    bool force_next_session_update_conflict{false};
+    bool throw_on_next_append_history{false};
+    int active_write_tx_count{0};
+    int total_write_tx_opened{0};
+    int total_write_tx_committed{0};
 
 private:
+    class FakeWriteTransaction final : public IAuthWriteTransaction {
+    public:
+        explicit FakeWriteTransaction(FakeAuthRepository& repo)
+            : repo_{repo}, staged_accounts_{repo.accounts_by_id_},
+              staged_sessions_{repo.sessions_by_id_}, staged_history_{repo.login_history},
+              staged_next_session_seq_{repo.next_session_seq_}
+        {
+            ++repo_.active_write_tx_count;
+            ++repo_.total_write_tx_opened;
+        }
+
+        ~FakeWriteTransaction() override { --repo_.active_write_tx_count; }
+
+        bool updateAccount(const Account& account) override
+        {
+            ensureActive();
+            if (repo_.force_next_account_update_conflict) {
+                repo_.force_next_account_update_conflict = false;
+                return false;
+            }
+
+            auto it = staged_accounts_.find(account.id);
+            if (it == staged_accounts_.end()) {
+                return false;
+            }
+
+            // Optimistic locking check: mirrors `WHERE id = $1 AND version = $2` in SQL.
+            if (it->second.version != account.version) {
+                return false;
+            }
+
+            Account updated = account;
+            updated.version += 1;
+            it->second = updated;
+            return true;
+        }
+
+        Session createSession(std::int64_t account_id, TimePoint now) override
+        {
+            ensureActive();
+            Session session{
+                .id = "sess-" + std::to_string(staged_next_session_seq_++),
+                .account_id = account_id,
+                .status = SessionStatus::Active,
+                .started_at = now,
+                .last_activity_at = now,
+                .ended_at = std::nullopt,
+            };
+            staged_sessions_[session.id] = session;
+            return session;
+        }
+
+        bool updateSession(const Session& session) override
+        {
+            ensureActive();
+            if (repo_.force_next_session_update_conflict) {
+                repo_.force_next_session_update_conflict = false;
+                return false;
+            }
+
+            auto it = staged_sessions_.find(session.id);
+            if (it == staged_sessions_.end() || it->second.status != SessionStatus::Active) {
+                return false;
+            }
+            it->second = session;
+            return true;
+        }
+
+        void appendLoginHistory(const LoginHistoryEntry& entry) override
+        {
+            ensureActive();
+            if (repo_.throw_on_next_append_history) {
+                repo_.throw_on_next_append_history = false;
+                throw std::runtime_error("Injected DB failure during appendLoginHistory");
+            }
+
+            LoginHistoryEntry stored = entry;
+            stored.id = static_cast<std::int64_t>(staged_history_.size() + 1);
+            staged_history_.push_back(std::move(stored));
+        }
+
+        void commit() override
+        {
+            ensureActive();
+            committed_ = true;
+            repo_.accounts_by_id_ = std::move(staged_accounts_);
+            repo_.sessions_by_id_ = std::move(staged_sessions_);
+            repo_.login_history = std::move(staged_history_);
+            repo_.next_session_seq_ = staged_next_session_seq_;
+            ++repo_.total_write_tx_committed;
+        }
+
+    private:
+        void ensureActive() const
+        {
+            if (committed_) {
+                throw std::logic_error("FakeWriteTransaction already committed.");
+            }
+        }
+
+        FakeAuthRepository& repo_;
+        std::unordered_map<std::int64_t, Account> staged_accounts_;
+        std::unordered_map<std::string, Session> staged_sessions_;
+        std::vector<LoginHistoryEntry> staged_history_;
+        std::int64_t staged_next_session_seq_;
+        bool committed_{false};
+    };
+
     std::int64_t next_account_id_{1};
     std::int64_t next_session_seq_{1};
     std::unordered_map<std::int64_t, Account> accounts_by_id_{};
     std::unordered_map<std::string, std::int64_t> account_id_by_username_{};
     std::unordered_map<std::string, Session> sessions_by_id_{};
 };
+
+std::unique_ptr<IAuthWriteTransaction> FakeAuthRepository::beginWrite()
+{
+    return std::make_unique<FakeWriteTransaction>(*this);
+}
 
 // ============================================================================
 // 2. Test Fixture — Fresh isolated AuthService for every test function
@@ -492,8 +574,99 @@ void testOptimisticLockConflict()
     assert(res.error_code == AuthErrorCode::Conflict);
     assert(!res.session_id.has_value());
     assert(fx.repo.login_history.empty());
+    assert(fx.repo.active_write_tx_count == 0);
+    assert(fx.repo.total_write_tx_committed == 0);
 
     std::cout << "[PASS] testOptimisticLockConflict\n";
+}
+
+void testAtomicRollbackOnMidTransactionFailure()
+{
+    AuthTestFixture fx;
+    const Account admin = fx.seedAccount("admin", "Admin@123", Role::BQT);
+
+    // Record 2 failed attempts first so version > 1 and failed_attempt_count == 2
+    assert(!fx.service.login("admin", "WrongPass", std::nullopt, fx.now).success);
+    assert(!fx.service.login("admin", "WrongPass", std::nullopt, fx.now).success);
+    const auto before = fx.repo.findAccountById(admin.id);
+    assert(before.has_value());
+    assert(before->failed_attempt_count == 2);
+    const std::int32_t version_before = before->version;
+    const std::size_t history_before = fx.repo.login_history.size();
+
+    // Inject DB failure on the 3rd write (appendLoginHistory) during a successful login
+    fx.repo.throw_on_next_append_history = true;
+    bool threw = false;
+    try {
+        (void)fx.service.login("admin", "Admin@123", "127.0.0.1", fx.now);
+    }
+    catch (const std::runtime_error&) {
+        threw = true;
+    }
+    assert(threw);
+    assert(fx.repo.active_write_tx_count == 0);
+
+    // Earlier writes in the same UoW (updateAccount + createSession) must be rolled back!
+    const auto after = fx.repo.findAccountById(admin.id);
+    assert(after.has_value());
+    assert(after->version == version_before);
+    assert(after->failed_attempt_count == 2);
+    assert(!fx.repo.findSessionById("sess-1").has_value());
+    assert(fx.repo.login_history.size() == history_before);
+
+    std::cout << "[PASS] testAtomicRollbackOnMidTransactionFailure\n";
+}
+
+void testBcryptRunsOutsideWriteTransaction()
+{
+    AuthTestFixture fx;
+    fx.seedAccount("admin", "Admin@123", Role::BQT);
+
+    bool saw_open_tx_during_bcrypt = false;
+    fx.hasher.on_verify = [&]() {
+        if (fx.repo.active_write_tx_count > 0) {
+            saw_open_tx_during_bcrypt = true;
+        }
+    };
+
+    // Valid user login (real hash) + unknown user login (dummy hash)
+    const LoginResult ok = fx.service.login("admin", "Admin@123", "127.0.0.1", fx.now);
+    assert(ok.success);
+    const LoginResult ghost = fx.service.login("ghost_user", "WrongPass", "127.0.0.1", fx.now);
+    assert(!ghost.success);
+
+    assert(!saw_open_tx_during_bcrypt);
+    assert(fx.hasher.verify_calls == 2);
+    assert(fx.repo.active_write_tx_count == 0);
+    assert(fx.repo.total_write_tx_opened == 2);
+    assert(fx.repo.total_write_tx_committed == 2);
+
+    std::cout << "[PASS] testBcryptRunsOutsideWriteTransaction\n";
+}
+
+void testAuthorizeActionConcurrentLogoutAndDisabledAccount()
+{
+    AuthTestFixture fx;
+    const Account cashier = fx.seedAccount("thuquy01", "Thuquy@123", Role::ThuQuy);
+    const LoginResult login = fx.service.login("thuquy01", "Thuquy@123", std::nullopt, fx.now);
+    assert(login.success && login.session_id.has_value());
+
+    // 1. Simulate concurrent logout/revocation between findSessionById and updateSession
+    fx.repo.force_next_session_update_conflict = true;
+    const Result raced =
+        fx.service.authorizeAction(*login.session_id, Permission::ViewHousehold, fx.now + 1min);
+    assert(!raced.success);
+    assert(raced.code == ErrorCode::kUnauthorized);
+    assert(fx.repo.active_write_tx_count == 0);
+
+    // 2. Disabled account must return 401 Unauthorized (NOT 403 Forbidden), even on denied perm
+    fx.repo.setAccountStatus(cashier.id, AccountStatus::Disabled);
+    const Result disabled_res =
+        fx.service.authorizeAction(*login.session_id, Permission::ManageHousehold, fx.now + 2min);
+    assert(!disabled_res.success);
+    assert(disabled_res.code == ErrorCode::kUnauthorized);
+
+    std::cout << "[PASS] testAuthorizeActionConcurrentLogoutAndDisabledAccount\n";
 }
 
 // ============================================================================
@@ -613,8 +786,11 @@ int main()
     testLogoutAndSessionIdleTimeout();
     testRbacAuthorizeAction();
     testOptimisticLockConflict();
+    testAtomicRollbackOnMidTransactionFailure();
+    testBcryptRunsOutsideWriteTransaction();
+    testAuthorizeActionConcurrentLogoutAndDisabledAccount();
     testBcryptPasswordHasher();
 
-    std::cout << "=== ALL 10 US-01 AUTH UNIT TESTS PASSED ===\n";
+    std::cout << "=== ALL 13 US-01 AUTH UNIT TESTS PASSED ===\n";
     return 0;
 }

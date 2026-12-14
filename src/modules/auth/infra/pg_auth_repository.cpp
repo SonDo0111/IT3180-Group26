@@ -3,8 +3,10 @@
 #include "core/db/pg_database.hpp"
 #include "core/types.hpp"
 #include "modules/auth/domain/auth_models.hpp"
+#include "modules/auth/domain/auth_repositories.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <pqxx/pqxx>
 #include <stdexcept>
@@ -15,6 +17,21 @@ namespace it3180::auth {
 
 // These are file-scoped helpers.
 namespace {
+
+class PgAuthWriteTransaction final : public IAuthWriteTransaction {
+public:
+    explicit PgAuthWriteTransaction(const PgDatabase& db) : cx_{db.openConnection()}, tx_{cx_} {}
+
+    bool updateAccount(const Account& account) override;
+    Session createSession(std::int64_t account_id, TimePoint now) override;
+    bool updateSession(const Session& session) override;
+    void appendLoginHistory(const LoginHistoryEntry& entry) override;
+    void commit() override { tx_.commit(); }
+
+private:
+    pqxx::connection cx_;
+    pqxx::work tx_;
+};
 
 std::optional<AccountStatus> parseAccountStatus(std::string_view input)
 {
@@ -71,7 +88,7 @@ Account mapAccountRow(const pqxx::row& row)
 
 } // namespace
 
-PgAuthRepository::PgAuthRepository(PgDatabase& db) : db_(db) {}
+PgAuthRepository::PgAuthRepository(PgDatabase& db) : db_{db} {}
 
 constexpr std::string_view kAccountSelectionBase{
     "select id, username, password_hash, role, status, failed_attempt_count,"
@@ -110,10 +127,10 @@ std::optional<Account> PgAuthRepository::findAccountByUsername(std::string_view 
     return mapAccountRow(res[0]);
 }
 
-bool PgAuthRepository::updateAccount(const Account& account)
+namespace {
+
+bool PgAuthWriteTransaction::updateAccount(const Account& account)
 {
-    pqxx::connection cx{db_.openConnection()};
-    pqxx::work tx{cx};
     constexpr std::string_view kUpdateAccountQuery{
         "update accounts "
         "set password_hash=$1,"
@@ -132,17 +149,14 @@ bool PgAuthRepository::updateAccount(const Account& account)
                        timePointToEpochMicro(account.updated_at),
                        account.id,
                        account.version};
-    pqxx::result res{tx.exec(kUpdateAccountQuery, parms)};
+    pqxx::result res{tx_.exec(kUpdateAccountQuery, parms)};
 
     if (res.affected_rows() != 1) {
         return false;
     }
 
-    tx.commit();
     return true;
 }
-
-namespace {
 
 std::optional<SessionStatus> parseSessionStatus(std::string_view input)
 {
@@ -237,22 +251,40 @@ constexpr std::string_view kSessionColumns{
     "(EXTRACT(EPOCH FROM last_activity_at) *1000000)::BIGINT  AS last_activity_at_us, "
     "(EXTRACT(EPOCH FROM ended_at)*1000000)::BIGINT AS ended_at_us "};
 
-} // namespace
-
-Session PgAuthRepository::createSession(std::int64_t account_id, TimePoint now)
+Session PgAuthWriteTransaction::createSession(std::int64_t account_id, TimePoint now)
 {
-    pqxx::connection cx{db_.openConnection()};
 
-    pqxx::work tx{cx};
-    pqxx::row row{tx.exec(std::string{kInsertSessionQueryPrefix} + std::string{kSessionColumns},
-                          pqxx::params{account_id, timePointToEpochMicro(now)})
+    pqxx::row row{tx_.exec(std::string{kInsertSessionQueryPrefix} + std::string{kSessionColumns},
+                           pqxx::params{account_id, timePointToEpochMicro(now)})
                       .one_row()};
     Session session{mapSessionRow(row)};
 
-    tx.commit();
     return session;
 }
 
+bool PgAuthWriteTransaction::updateSession(const Session& session)
+{
+    if (!isValidUUID(session.id)) {
+        return false;
+    }
+    constexpr std::string_view kUpdateQuery{
+        "UPDATE sessions "
+        "SET status=$1,"
+        "last_activity_at=TIMESTAMPTZ 'EPOCH'+ ($2::BIGINT * INTERVAL '1 microsecond'), "
+        "ended_at=TIMESTAMPTZ 'EPOCH' + ($3::BIGINT * INTERVAL '1 microsecond') "
+        "WHERE id=$4::uuid AND status = 'ACTIVE' "};
+    pqxx::params parms{sessionStatusToString(session.status),
+                       timePointToEpochMicro(session.last_activity_at),
+                       timePointToEpochMicro(session.ended_at), session.id};
+    pqxx::result result{tx_.exec(kUpdateQuery, parms)};
+
+    if (result.affected_rows() != 1) {
+        return false;
+    }
+    return true;
+}
+
+} // namespace
 std::optional<Session> PgAuthRepository::findSessionById(std::string_view session_id) const
 {
     if (!isValidUUID(session_id)) {
@@ -275,31 +307,6 @@ std::optional<Session> PgAuthRepository::findSessionById(std::string_view sessio
     return mapSessionRow(result[0]);
 }
 
-bool PgAuthRepository::updateSession(const Session& session)
-{
-    if (!isValidUUID(session.id)) {
-        return false;
-    }
-    pqxx::connection cx{db_.openConnection()};
-    pqxx::work tx{cx};
-    constexpr std::string_view kUpdateQuery{
-        "UPDATE sessions "
-        "SET status=$1,"
-        "last_activity_at=TIMESTAMPTZ 'EPOCH'+ ($2::BIGINT * INTERVAL '1 microsecond'), "
-        "ended_at=TIMESTAMPTZ 'EPOCH' + ($3::BIGINT * INTERVAL '1 microsecond') "
-        "WHERE id=$4::uuid AND status = 'ACTIVE' "};
-    pqxx::params parms{sessionStatusToString(session.status),
-                       timePointToEpochMicro(session.last_activity_at),
-                       timePointToEpochMicro(session.ended_at), session.id};
-    pqxx::result result{tx.exec(kUpdateQuery, parms)};
-
-    if (result.affected_rows() != 1) {
-        return false;
-    }
-    tx.commit();
-    return true;
-}
-
 namespace {
 
 std::string_view loginHistoryResultToString(LoginHistoryResult result)
@@ -317,12 +324,8 @@ std::string_view loginHistoryResultToString(LoginHistoryResult result)
     throw std::invalid_argument("Unknown LoginHistoryResult value.");
 }
 
-} // namespace
-
-void PgAuthRepository::appendLoginHistory(const LoginHistoryEntry& entry)
+void PgAuthWriteTransaction::appendLoginHistory(const LoginHistoryEntry& entry)
 {
-    pqxx::connection cx{db_.openConnection()};
-    pqxx::work tx{cx};
     constexpr std::string_view kAppendLoginHistoryQuery{
         "INSERT INTO login_history "
         "(account_id, attempted_username, occurred_at, result, source_info) "
@@ -335,9 +338,13 @@ void PgAuthRepository::appendLoginHistory(const LoginHistoryEntry& entry)
     pqxx::params parms{entry.account_id, entry.attempted_username,
                        timePointToEpochMicro(entry.occurred_at),
                        loginHistoryResultToString(entry.result), entry.source_info};
-    (void)tx.exec(kAppendLoginHistoryQuery, parms);
+    (void)tx_.exec(kAppendLoginHistoryQuery, parms);
+}
 
-    tx.commit();
+} // namespace
+std::unique_ptr<IAuthWriteTransaction> PgAuthRepository::beginWrite()
+{
+    return std::make_unique<PgAuthWriteTransaction>(db_);
 }
 
 } // namespace it3180::auth

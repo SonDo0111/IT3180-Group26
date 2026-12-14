@@ -2,7 +2,9 @@
 
 #include "core/types.hpp"
 #include "modules/auth/domain/auth_models.hpp"
+#include "modules/auth/domain/auth_repositories.hpp"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +28,15 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
                                std::optional<std::string> source_info, TimePoint now)
 {
     const std::string username = trimCopy(raw_username);
+    auto makeHistory = [&](std::optional<std::int64_t> account_id, LoginHistoryResult result) {
+        return LoginHistoryEntry{
+            .account_id = account_id,
+            .attempted_username = username,
+            .occurred_at = now,
+            .result = result,
+            .source_info = source_info,
+        };
+    };
 
     // InvalidInput (no LoginHistory written)
     const bool is_valid = !(username.empty() || username.size() > kMaxUsernameLength ||
@@ -42,8 +53,10 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     auto account_opt = repo_.findAccountByUsername(username);
     if (!account_opt.has_value()) {
         (void)hasher_.verify(password, kDummyBcryptHash);
-        recordLoginAttempt(std::nullopt, username, now,
-                           LoginHistoryResult::FailedInvalidCredentials, source_info);
+        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        tx->appendLoginHistory(
+            makeHistory(std::nullopt, LoginHistoryResult::FailedInvalidCredentials));
+        tx->commit();
         return LoginResult{
             .success = false,
             .error_code = AuthErrorCode::InvalidCredentials,
@@ -55,8 +68,9 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
 
     // AccountDisabled
     if (account.status == AccountStatus::Disabled) {
-        recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedAccountDisabled,
-                           source_info);
+        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        tx->appendLoginHistory(makeHistory(account.id, LoginHistoryResult::FailedAccountDisabled));
+        tx->commit();
         return LoginResult{
             .success = false,
             .error_code = AuthErrorCode::AccountDisabled,
@@ -67,8 +81,11 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     // AccountLocked
     if (account.status == AccountStatus::Locked) {
         if (account.locked_until.has_value() && now < *account.locked_until) {
-            recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedAccountLocked,
-                               source_info);
+
+            std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+            tx->appendLoginHistory(
+                makeHistory(account.id, LoginHistoryResult::FailedAccountLocked));
+            tx->commit();
             return LoginResult{
                 .success = false,
                 .error_code = AuthErrorCode::AccountLocked,
@@ -92,7 +109,8 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
         account.locked_until = std::nullopt;
         account.updated_at = now;
 
-        if (!repo_.updateAccount(account)) {
+        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        if (!tx->updateAccount(account)) {
             return LoginResult{
                 .success = false,
                 .error_code = AuthErrorCode::Conflict,
@@ -100,9 +118,9 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
             };
         }
 
-        const Session session = repo_.createSession(account.id, now);
-        recordLoginAttempt(account.id, username, now, LoginHistoryResult::Success, source_info);
-
+        const Session session = tx->createSession(account.id, now);
+        tx->appendLoginHistory(makeHistory(account.id, LoginHistoryResult::Success));
+        tx->commit();
         return LoginResult{
             .success = true,
             .error_code = AuthErrorCode::None,
@@ -130,8 +148,8 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
         }
     }
     account.updated_at = now;
-
-    if (!repo_.updateAccount(account)) {
+    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    if (!tx->updateAccount(account)) {
         return LoginResult{
             .success = false,
             .error_code = AuthErrorCode::Conflict,
@@ -139,8 +157,8 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
         };
     }
 
-    recordLoginAttempt(account.id, username, now, LoginHistoryResult::FailedInvalidCredentials,
-                       source_info);
+    tx->appendLoginHistory(makeHistory(account.id, LoginHistoryResult::FailedInvalidCredentials));
+    tx->commit();
 
     if (account.status == AccountStatus::Locked) {
         return LoginResult{
@@ -175,9 +193,12 @@ Result AuthService::logout(std::string_view session_id, TimePoint now)
     session.status = SessionStatus::LoggedOut;
     session.ended_at = now;
 
-    if (!repo_.updateSession(session)) {
+    // Instantiate write worker
+    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    if (!tx->updateSession(session)) {
         return Result::fail("Failed to end session.", ErrorCode::kInternalError);
     }
+    tx->commit();
     return Result::ok("Logged out successfully.");
 }
 
@@ -208,9 +229,13 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
     if (isSessionExpired(session, now)) {
         session.status = SessionStatus::Expired;
         session.ended_at = now;
-        (void)repo_.updateSession(session);
-        return Result::fail("Session expired due to inactivity. Please log in again.",
-                            ErrorCode::kUnauthorized);
+
+        // Instantiate write worker
+        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        if (tx->updateSession(session)) {
+            tx->commit();
+        }
+        return Result::fail("Session expired. Please log in again.", ErrorCode::kUnauthorized);
     }
 
     auto account_opt = repo_.findAccountById(session.account_id);
@@ -219,7 +244,12 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
     }
 
     session.last_activity_at = now;
-    (void)repo_.updateSession(session);
+    // Instantiate write worker
+    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    if (!tx->updateSession(session)) {
+        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
+    }
+    tx->commit();
 
     if (!hasPermission(account_opt->role, required_permission)) {
         return Result::fail("Permission denied.", ErrorCode::kForbidden);
@@ -251,22 +281,6 @@ std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_
     }
 
     return SessionInfo{account_opt->username, account_opt->role};
-}
-
-void AuthService::recordLoginAttempt(std::optional<std::int64_t> account_id,
-                                     std::string_view attempted_username, TimePoint occurred_at,
-                                     LoginHistoryResult result,
-                                     const std::optional<std::string>& source_info)
-{
-    LoginHistoryEntry entry{
-        .id = 0,
-        .account_id = account_id,
-        .attempted_username = std::string(attempted_username),
-        .occurred_at = occurred_at,
-        .result = result,
-        .source_info = source_info,
-    };
-    repo_.appendLoginHistory(entry);
 }
 
 } // namespace it3180::auth

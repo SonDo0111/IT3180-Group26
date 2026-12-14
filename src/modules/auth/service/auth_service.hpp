@@ -41,11 +41,6 @@ public:
                    TimePoint now = std::chrono::system_clock::now()) const override;
 
 private:
-    void recordLoginAttempt(std::optional<std::int64_t> account_id,
-                            std::string_view attempted_username, TimePoint occurred_at,
-                            LoginHistoryResult result,
-                            const std::optional<std::string>& source_info);
-
     IAuthRepository& repo_;
     IPasswordHasher& hasher_;
 };

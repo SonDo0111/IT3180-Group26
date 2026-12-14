@@ -4,6 +4,7 @@
 #include "modules/auth/domain/auth_repositories.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string_view>
 
@@ -15,13 +16,10 @@ public:
 
     std::optional<Account> findAccountByUsername(std::string_view username) const override;
     std::optional<Account> findAccountById(std::int64_t account_id) const override;
-    bool updateAccount(const Account& account) override;
 
-    Session createSession(std::int64_t account_id, TimePoint now) override;
     std::optional<Session> findSessionById(std::string_view session_id) const override;
-    bool updateSession(const Session& session) override;
 
-    void appendLoginHistory(const LoginHistoryEntry& entry) override;
+    std::unique_ptr<IAuthWriteTransaction> beginWrite() override;
 
 private:
     PgDatabase& db_;

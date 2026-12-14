@@ -134,7 +134,12 @@ void testAccountQueriesAndOptimisticLocking(PgDatabase& db, PgAuthRepository& re
     updated.locked_until = t_lock;
     updated.updated_at = t_upd;
 
-    const bool updated_ok = repo.updateAccount(updated);
+    bool updated_ok = false;
+    {
+        auto tx = repo.beginWrite();
+        updated_ok = tx->updateAccount(updated);
+        tx->commit();
+    }
     expect(updated_ok, "updateAccount with matching version should succeed");
 
     const auto reloaded = repo.findAccountById(id);
@@ -149,7 +154,11 @@ void testAccountQueriesAndOptimisticLocking(PgDatabase& db, PgAuthRepository& re
     // 4. Optimistic locking conflict: stale version (1) must return false and not overwrite
     Account stale = *by_id;
     stale.failed_attempt_count = 99;
-    const bool stale_ok = repo.updateAccount(stale);
+    bool stale_ok = true;
+    {
+        auto tx = repo.beginWrite();
+        stale_ok = tx->updateAccount(stale);
+    }
     expect(!stale_ok, "stale version update must fail");
     expect(repo.findAccountById(id)->failed_attempt_count == 5);
 
@@ -159,7 +168,9 @@ void testAccountQueriesAndOptimisticLocking(PgDatabase& db, PgAuthRepository& re
     invalid.locked_until = std::nullopt;
     bool threw_check_violation = false;
     try {
-        (void)repo.updateAccount(invalid);
+        auto tx = repo.beginWrite();
+        (void)tx->updateAccount(invalid);
+        tx->commit();
     }
     catch (const pqxx::check_violation&) {
         threw_check_violation = true;
@@ -174,7 +185,12 @@ void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& r
         db, "it_pg_test_session_user", "$2b$04$dummyhash", Role::ThuQuy, "ACTIVE", t0);
 
     // 1. createSession + exact timestamp round-trip
-    const Session created = repo.createSession(account_id, t0);
+    Session created{};
+    {
+        auto tx = repo.beginWrite();
+        created = tx->createSession(account_id, t0);
+        tx->commit();
+    }
     expect(created.id.size() == 36);
     expect(created.account_id == account_id);
     expect(created.status == SessionStatus::Active);
@@ -198,7 +214,12 @@ void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& r
     Session active = *found;
     const TimePoint t1 = t0 + 5min;
     active.last_activity_at = t1;
-    const bool touch_ok = repo.updateSession(active);
+    bool touch_ok = false;
+    {
+        auto tx = repo.beginWrite();
+        touch_ok = tx->updateSession(active);
+        tx->commit();
+    }
     expect(touch_ok);
     expect(repo.findSessionById(created.id)->last_activity_at == t1);
 
@@ -207,7 +228,12 @@ void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& r
     const TimePoint t2 = t0 + 10min;
     ending.status = SessionStatus::LoggedOut;
     ending.ended_at = t2;
-    const bool logout_ok = repo.updateSession(ending);
+    bool logout_ok = false;
+    {
+        auto tx = repo.beginWrite();
+        logout_ok = tx->updateSession(ending);
+        tx->commit();
+    }
     expect(logout_ok);
 
     const auto ended = repo.findSessionById(created.id);
@@ -220,14 +246,22 @@ void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& r
     zombie_attempt.status = SessionStatus::Active;
     zombie_attempt.ended_at = std::nullopt;
     zombie_attempt.last_activity_at = t0 + 11min;
-    const bool zombie_ok = repo.updateSession(zombie_attempt);
+    bool zombie_ok = true;
+    {
+        auto tx = repo.beginWrite();
+        zombie_ok = tx->updateSession(zombie_attempt);
+    }
     expect(!zombie_ok, "terminated session must never transition back to ACTIVE");
     expect(repo.findSessionById(created.id)->status == SessionStatus::LoggedOut);
 
     // 6. Malformed session ID on updateSession returns false without throwing
     Session bad_id = active;
     bad_id.id = "not-a-uuid";
-    const bool bad_id_ok = repo.updateSession(bad_id);
+    bool bad_id_ok = true;
+    {
+        auto tx = repo.beginWrite();
+        bad_id_ok = tx->updateSession(bad_id);
+    }
     expect(!bad_id_ok);
 }
 
@@ -280,6 +314,122 @@ void testAppendLoginHistoryAndEndToEndAuthService(PgDatabase& db, PgAuthReposito
     expect(rows[1]["source_info"].as<std::string>() == "10.0.0.1");
 }
 
+void testWriteTransactionAtomicityAndRollback(PgDatabase& db, PgAuthRepository& repo)
+{
+    const TimePoint t0 = TimePoint{1'765'300'000'000'000us};
+    const std::int64_t account_id = insertFixtureAccount(
+        db, "it_pg_test_uow_user", "$2b$04$dummyhash", Role::BQT, "ACTIVE", t0);
+
+    const auto initial = repo.findAccountById(account_id);
+    expect(initial.has_value());
+    expect(initial->version == 1);
+
+    // A. RAII rollback: dropping IAuthWriteTransaction without commit() rolls back all 3 writes
+    std::string rolled_back_session_id{};
+    {
+        auto tx = repo.beginWrite();
+        Account updated = *initial;
+        updated.failed_attempt_count = 3;
+        updated.first_failed_attempt_at = t0;
+        updated.updated_at = t0 + 1s;
+        expect(tx->updateAccount(updated));
+
+        const Session s = tx->createSession(account_id, t0 + 1s);
+        rolled_back_session_id = s.id;
+
+        tx->appendLoginHistory(LoginHistoryEntry{
+            .account_id = account_id,
+            .attempted_username = "it_pg_test_uow_user",
+            .occurred_at = t0 + 1s,
+            .result = LoginHistoryResult::Success,
+            .source_info = "127.0.0.1",
+        });
+        // Intentionally NO tx->commit();
+    }
+
+    const auto after_drop = repo.findAccountById(account_id);
+    expect(after_drop.has_value());
+    expect(after_drop->version == 1, "uncommitted account update must roll back");
+    expect(after_drop->failed_attempt_count == 0);
+    expect(!repo.findSessionById(rolled_back_session_id).has_value(),
+           "uncommitted session must roll back");
+
+    // B. Mid-transaction DB error rolls back earlier valid writes in the same UoW
+    std::string failed_tx_session_id{};
+    bool threw_fk_violation = false;
+    try {
+        auto tx = repo.beginWrite();
+        Account updated = *initial;
+        updated.failed_attempt_count = 2;
+        updated.first_failed_attempt_at = t0;
+        updated.updated_at = t0 + 2s;
+        expect(tx->updateAccount(updated));
+
+        const Session s = tx->createSession(account_id, t0 + 2s);
+        failed_tx_session_id = s.id;
+
+        // Trigger a real FK violation on the 3rd write (non-existent account_id)
+        tx->appendLoginHistory(LoginHistoryEntry{
+            .account_id = -999999,
+            .attempted_username = "it_pg_test_uow_user",
+            .occurred_at = t0 + 2s,
+            .result = LoginHistoryResult::Success,
+            .source_info = "127.0.0.1",
+        });
+        tx->commit();
+    }
+    catch (const pqxx::foreign_key_violation&) {
+        threw_fk_violation = true;
+    }
+    expect(threw_fk_violation, "non-existent account_id must violate FK constraint");
+    expect(repo.findAccountById(account_id)->version == 1,
+           "earlier account update must roll back on mid-tx error");
+    expect(!repo.findSessionById(failed_tx_session_id).has_value(),
+           "earlier createSession must roll back on mid-tx error");
+
+    // C. Isolation before commit + atomic visibility after commit
+    std::string committed_session_id{};
+    {
+        auto tx = repo.beginWrite();
+        Account updated = *initial;
+        updated.failed_attempt_count = 1;
+        updated.first_failed_attempt_at = t0;
+        updated.updated_at = t0 + 3s;
+        expect(tx->updateAccount(updated));
+
+        const Session s = tx->createSession(account_id, t0 + 3s);
+        committed_session_id = s.id;
+
+        tx->appendLoginHistory(LoginHistoryEntry{
+            .account_id = account_id,
+            .attempted_username = "it_pg_test_uow_user",
+            .occurred_at = t0 + 3s,
+            .result = LoginHistoryResult::Success,
+            .source_info = "10.0.0.9",
+        });
+
+        // Before commit(): separate read connection sees none of the uncommitted writes
+        expect(repo.findAccountById(account_id)->version == 1);
+        expect(!repo.findSessionById(committed_session_id).has_value());
+
+        tx->commit();
+    }
+
+    // After commit(): all 3 writes are durably visible together
+    const auto after_commit = repo.findAccountById(account_id);
+    expect(after_commit.has_value());
+    expect(after_commit->version == 2);
+    expect(after_commit->failed_attempt_count == 1);
+    expect(repo.findSessionById(committed_session_id).has_value());
+
+    pqxx::connection conn = db.openConnection();
+    pqxx::read_transaction rtx{conn};
+    const auto hist_rows = rtx.exec("SELECT source_info FROM login_history "
+                                    "WHERE attempted_username = 'it_pg_test_uow_user'");
+    expect(hist_rows.size() == 1);
+    expect(hist_rows[0]["source_info"].as<std::string>() == "10.0.0.9");
+}
+
 } // namespace
 
 int main()
@@ -309,6 +459,7 @@ int main()
     testAccountQueriesAndOptimisticLocking(db, repo);
     testSessionLifecycleAndZombiePrevention(db, repo);
     testAppendLoginHistoryAndEndToEndAuthService(db, repo);
+    testWriteTransactionAtomicityAndRollback(db, repo);
 
     std::cout << "[PASS] All PgAuthRepository PostgreSQL integration tests passed!\n";
     return 0;
