@@ -10,6 +10,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 
 namespace it3180::auth {
 
@@ -212,38 +214,60 @@ bool isSessionExpired(const Session& session, TimePoint now)
            (now - session.started_at) > AuthService::kSessionAbsoluteTimeout;
 }
 
-} // namespace
+struct AuthenticatedSession {
+    Session session;
+    Account account;
+};
 
-Result AuthService::authorizeAction(std::string_view session_token, Permission required_permission,
-                                    TimePoint now)
+std::variant<AuthenticatedSession, Result>
+authenticateSession(IAuthRepository& repo, std::string_view session_token, TimePoint now)
 {
     const std::string token = trimCopy(session_token);
     if (token.empty()) {
         return Result::fail("Authentication required.", ErrorCode::kUnauthorized);
     }
 
-    auto session_opt = repo_.findSessionById(token);
+    std::optional<Session> session_opt{repo.findSessionById(token)};
+
     if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
         return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
     }
 
-    Session session = *session_opt;
+    Session session{session_opt.value()};
+
     if (isSessionExpired(session, now)) {
         session.status = SessionStatus::Expired;
         session.ended_at = now;
 
         // Instantiate write worker
-        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        std::unique_ptr<IAuthWriteTransaction> tx{repo.beginWrite()};
         if (tx->updateSession(session)) {
             tx->commit();
         }
         return Result::fail("Session expired. Please log in again.", ErrorCode::kUnauthorized);
     }
 
-    auto account_opt = repo_.findAccountById(session.account_id);
+    std::optional<Account> account_opt{repo.findAccountById(session.account_id)};
+
     if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
         return Result::fail("Account is no longer active.", ErrorCode::kUnauthorized);
     }
+
+    Account account{account_opt.value()};
+    return AuthenticatedSession{std::move(session), std::move(account)};
+}
+} // namespace
+
+Result AuthService::authorizeAction(std::string_view session_token, Permission required_permission,
+                                    TimePoint now)
+{
+    auto session_var{authenticateSession(repo_, session_token, now)};
+    if (std::holds_alternative<Result>(session_var)) {
+        return std::get<Result>(session_var);
+    }
+
+    Session& session{std::get<AuthenticatedSession>(session_var).session};
+    Account& account{std::get<AuthenticatedSession>(session_var).account};
 
     session.last_activity_at = now;
     // Instantiate write worker
@@ -253,7 +277,7 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
     }
     tx->commit();
 
-    if (!hasPermission(account_opt->role, required_permission)) {
+    if (!hasPermission(account.role, required_permission)) {
         return Result::fail("Permission denied.", ErrorCode::kForbidden);
     }
 
@@ -312,38 +336,12 @@ Result AuthService::changePassword(std::string_view session_token,
                                    std::string_view current_password, std::string_view new_password,
                                    TimePoint now)
 {
-    const std::string token = trimCopy(session_token);
-    if (token.empty()) {
-        return Result::fail("Authentication required.", ErrorCode::kUnauthorized);
+    auto session_var{authenticateSession(repo_, session_token, now)};
+    if (std::holds_alternative<Result>(session_var)) {
+        return std::get<Result>(session_var);
     }
 
-    std::optional<Session> session_opt{repo_.findSessionById(token)};
-
-    if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
-        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
-    }
-
-    Session session{session_opt.value()};
-
-    if (isSessionExpired(session, now)) {
-        session.status = SessionStatus::Expired;
-        session.ended_at = now;
-
-        // Instantiate write worker
-        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
-        if (tx->updateSession(session)) {
-            tx->commit();
-        }
-        return Result::fail("Session expired. Please log in again.", ErrorCode::kUnauthorized);
-    }
-
-    std::optional<Account> account_opt{repo_.findAccountById(session.account_id)};
-
-    if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
-        return Result::fail("Account is no longer active.", ErrorCode::kUnauthorized);
-    }
-
-    Account account{account_opt.value()};
+    Account& account{std::get<AuthenticatedSession>(session_var).account};
 
     // Precheck password
     if (current_password.empty() || current_password.size() > kMaxPasswordBytes) {
