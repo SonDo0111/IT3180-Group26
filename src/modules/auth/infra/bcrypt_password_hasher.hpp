@@ -12,7 +12,7 @@ class BcryptPasswordHasher final : public IPasswordHasher {
 public:
     static constexpr unsigned long kMinBcryptCost{4};
     static constexpr unsigned long kMaxBcryptCost{31};
-    static constexpr std::size_t kMaxPasswordLength{72};
+    static constexpr std::size_t kMaxPasswordBytes{72};
 
     explicit BcryptPasswordHasher(unsigned long cost = 10);
 

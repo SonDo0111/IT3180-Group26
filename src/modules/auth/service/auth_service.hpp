@@ -18,7 +18,8 @@ namespace it3180::auth {
 class AuthService final : public ISessionAuthorizer {
 public:
     static constexpr std::size_t kMaxUsernameLength{64};
-    static constexpr std::size_t kMaxPasswordLength{72};
+    static constexpr std::size_t kMinPasswordLength{8};
+    static constexpr std::size_t kMaxPasswordBytes{72};
     static constexpr std::int16_t kMaxFailedAttempts{5};
     static constexpr std::chrono::minutes kFailureWindow{15};
     static constexpr std::chrono::minutes kLockoutDuration{15};
@@ -35,6 +36,9 @@ public:
 
     Result authorizeAction(std::string_view session_token, Permission required_permission,
                            TimePoint now = std::chrono::system_clock::now()) override;
+    Result changePassword(std::string_view session_token, std::string_view current_password,
+                          std::string_view new_password,
+                          TimePoint now = std::chrono::system_clock::now());
 
     std::optional<SessionInfo>
     getSessionInfo(std::string_view session_token,

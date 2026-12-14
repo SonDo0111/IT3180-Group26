@@ -4,6 +4,8 @@
 #include "modules/auth/domain/auth_models.hpp"
 #include "modules/auth/domain/auth_repositories.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,7 +42,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
 
     // InvalidInput (no LoginHistory written)
     const bool is_valid = !(username.empty() || username.size() > kMaxUsernameLength ||
-                            password.empty() || password.size() > kMaxPasswordLength);
+                            password.empty() || password.size() > kMaxPasswordBytes);
     if (!is_valid) {
         return LoginResult{
             .success = false,
@@ -281,6 +283,99 @@ std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_
     }
 
     return SessionInfo{account_opt->username, account_opt->role};
+}
+
+namespace {
+bool isValidPassword(std::string_view password)
+{
+    if (password.empty() || password.size() > AuthService::kMaxPasswordBytes) {
+        return false;
+    }
+    bool hasUpper{false};
+    bool hasLower{false};
+    bool hasDigit{false};
+    std::size_t code_points{0};
+    for (std::uint8_t c : password) {
+        if (c == '\0') {
+            return false;
+        }
+        hasUpper = hasUpper || (c >= 'A' && c <= 'Z');
+        hasLower = hasLower || (c >= 'a' && c <= 'z');
+        hasDigit = hasDigit || (c >= '0' && c <= '9');
+        code_points += ((c & 0xC0U) != 0x80U) ? 1U : 0U;
+    }
+    return code_points >= AuthService::kMinPasswordLength && hasDigit && hasLower && hasUpper;
+}
+
+} // namespace
+Result AuthService::changePassword(std::string_view session_token,
+                                   std::string_view current_password, std::string_view new_password,
+                                   TimePoint now)
+{
+    const std::string token = trimCopy(session_token);
+    if (token.empty()) {
+        return Result::fail("Authentication required.", ErrorCode::kUnauthorized);
+    }
+
+    std::optional<Session> session_opt{repo_.findSessionById(token)};
+
+    if (!session_opt.has_value() || session_opt->status != SessionStatus::Active) {
+        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
+    }
+
+    Session session{session_opt.value()};
+
+    if (isSessionExpired(session, now)) {
+        session.status = SessionStatus::Expired;
+        session.ended_at = now;
+
+        // Instantiate write worker
+        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        if (tx->updateSession(session)) {
+            tx->commit();
+        }
+        return Result::fail("Session expired. Please log in again.", ErrorCode::kUnauthorized);
+    }
+
+    std::optional<Account> account_opt{repo_.findAccountById(session.account_id)};
+
+    if (!account_opt.has_value() || account_opt->status != AccountStatus::Active) {
+        return Result::fail("Account is no longer active.", ErrorCode::kUnauthorized);
+    }
+
+    Account account{account_opt.value()};
+
+    // Precheck password
+    if (current_password.empty() || current_password.size() > kMaxPasswordBytes) {
+        return Result::fail("Current password is required and must not exceed 72 bytes.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (!isValidPassword(new_password)) {
+        return Result::fail("New password must be at least 8 characters (max 72 bytes) and "
+                            "include an uppercase letter, a lowercase letter, and a digit.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (new_password == current_password) {
+        return Result::fail("New password must be different from the current password.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    if (!hasher_.verify(current_password, account.password_hash)) {
+        return Result::fail("Current password is incorrect.", ErrorCode::kUnauthorized);
+    }
+
+    account.password_hash = hasher_.hash(new_password);
+    account.updated_at = now;
+    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    if (!tx->updateAccount(account)) {
+        return Result::fail("Concurrent account update detected. Please try again.",
+                            ErrorCode::kConflict);
+    }
+    if (tx->revokeAllActiveSessions(account.id, now) == 0) {
+        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
+    }
+    tx->commit();
+    return Result::ok("Password changed successfully. Please log in again.");
 }
 
 } // namespace it3180::auth

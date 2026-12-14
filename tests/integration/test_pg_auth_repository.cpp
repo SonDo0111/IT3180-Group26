@@ -430,6 +430,81 @@ void testWriteTransactionAtomicityAndRollback(PgDatabase& db, PgAuthRepository& 
     expect(hist_rows[0]["source_info"].as<std::string>() == "10.0.0.9");
 }
 
+void testRevokeAllActiveSessionsAndChangePasswordE2E(PgDatabase& db, PgAuthRepository& repo)
+{
+    BcryptPasswordHasher hasher{4};
+    AuthService service{repo, hasher};
+
+    const TimePoint t0 = TimePoint{1'765'400'000'000'000us};
+    const std::int64_t user_a = insertFixtureAccount(
+        db, "it_pg_test_chpw_a", hasher.hash("OldPass@123"), Role::BQT, "ACTIVE", t0);
+    const std::int64_t user_b = insertFixtureAccount(
+        db, "it_pg_test_chpw_b", hasher.hash("OtherPass@123"), Role::ThuQuy, "ACTIVE", t0);
+
+    // 1. Direct repository test: revokeAllActiveSessions rolls back if uncommitted,
+    //    and only revokes ACTIVE sessions of the target account when committed.
+    Session a_s1{};
+    Session a_s2{};
+    Session a_logged_out{};
+    Session b_s1{};
+    {
+        auto tx = repo.beginWrite();
+        a_s1 = tx->createSession(user_a, t0);
+        a_s2 = tx->createSession(user_a, t0 + 1s);
+        a_logged_out = tx->createSession(user_a, t0 + 2s);
+        b_s1 = tx->createSession(user_b, t0 + 2s);
+
+        a_logged_out.status = SessionStatus::LoggedOut;
+        a_logged_out.ended_at = t0 + 3s;
+        expect(tx->updateSession(a_logged_out));
+        tx->commit();
+    }
+
+    const TimePoint revoke_time = t0 + 10s;
+    {
+        auto tx = repo.beginWrite();
+        const std::int64_t count = tx->revokeAllActiveSessions(user_a, revoke_time);
+        expect(count == 2, "expected exactly 2 ACTIVE sessions for user_a");
+        // Separate connection must still see ACTIVE before commit
+        expect(repo.findSessionById(a_s1.id)->status == SessionStatus::Active);
+        // Drop without commit -> RAII rollback
+    }
+    expect(repo.findSessionById(a_s1.id)->status == SessionStatus::Active);
+    expect(repo.findSessionById(a_s2.id)->status == SessionStatus::Active);
+
+    {
+        auto tx = repo.beginWrite();
+        expect(tx->revokeAllActiveSessions(user_a, revoke_time) == 2);
+        tx->commit();
+    }
+    const auto a_s1_after = repo.findSessionById(a_s1.id);
+    const auto a_s2_after = repo.findSessionById(a_s2.id);
+    expect(a_s1_after->status == SessionStatus::Revoked && a_s1_after->ended_at == revoke_time);
+    expect(a_s2_after->status == SessionStatus::Revoked && a_s2_after->ended_at == revoke_time);
+    expect(repo.findSessionById(a_logged_out.id)->status == SessionStatus::LoggedOut);
+    expect(repo.findSessionById(b_s1.id)->status == SessionStatus::Active);
+
+    // 2. End-to-end AuthService::changePassword against real PostgreSQL + real bcrypt
+    const auto login1 = service.login("it_pg_test_chpw_a", "OldPass@123", "10.0.0.1", t0 + 1min);
+    const auto login2 = service.login("it_pg_test_chpw_a", "OldPass@123", "10.0.0.2", t0 + 2min);
+    expect(login1.success && login1.session_id.has_value());
+    expect(login2.success && login2.session_id.has_value());
+
+    const TimePoint change_time = t0 + 5min;
+    const Result changed =
+        service.changePassword(*login1.session_id, "OldPass@123", "NewPassĐẹp2026", change_time);
+    expect(changed.success);
+
+    expect(repo.findSessionById(*login1.session_id)->status == SessionStatus::Revoked);
+    expect(repo.findSessionById(*login1.session_id)->ended_at == change_time);
+    expect(repo.findSessionById(*login2.session_id)->status == SessionStatus::Revoked);
+    expect(repo.findSessionById(b_s1.id)->status == SessionStatus::Active);
+
+    // Old password rejected, new Vietnamese UTF-8 password accepted
+    expect(!service.login("it_pg_test_chpw_a", "OldPass@123", std::nullopt, t0 + 6min).success);
+    expect(service.login("it_pg_test_chpw_a", "NewPassĐẹp2026", std::nullopt, t0 + 7min).success);
+}
+
 } // namespace
 
 int main()
@@ -460,6 +535,7 @@ int main()
     testSessionLifecycleAndZombiePrevention(db, repo);
     testAppendLoginHistoryAndEndToEndAuthService(db, repo);
     testWriteTransactionAtomicityAndRollback(db, repo);
+    testRevokeAllActiveSessionsAndChangePasswordE2E(db, repo);
 
     std::cout << "[PASS] All PgAuthRepository PostgreSQL integration tests passed!\n";
     return 0;

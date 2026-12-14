@@ -35,6 +35,10 @@ class FakePasswordHasher final : public IPasswordHasher {
 public:
     std::string hash(std::string_view plain_password) const override
     {
+        ++hash_calls;
+        if (on_hash) {
+            on_hash();
+        }
         return "hash:" + std::string(plain_password);
     }
 
@@ -47,7 +51,9 @@ public:
         return password_hash == ("hash:" + std::string(plain_password));
     }
 
+    mutable int hash_calls{0};
     mutable int verify_calls{0};
+    std::function<void()> on_hash{};
     std::function<void()> on_verify{};
 };
 
@@ -108,6 +114,7 @@ public:
     std::vector<LoginHistoryEntry> login_history{};
     bool force_next_account_update_conflict{false};
     bool force_next_session_update_conflict{false};
+    bool force_next_revoke_zero{false};
     bool throw_on_next_append_history{false};
     int active_write_tx_count{0};
     int total_write_tx_opened{0};
@@ -193,6 +200,25 @@ private:
             LoginHistoryEntry stored = entry;
             stored.id = static_cast<std::int64_t>(staged_history_.size() + 1);
             staged_history_.push_back(std::move(stored));
+        }
+
+        std::int64_t revokeAllActiveSessions(std::int64_t account_id, TimePoint now) override
+        {
+            ensureActive();
+            if (repo_.force_next_revoke_zero) {
+                repo_.force_next_revoke_zero = false;
+                return 0;
+            }
+
+            std::int64_t revoked{0};
+            for (auto& [id, session] : staged_sessions_) {
+                if (session.account_id == account_id && session.status == SessionStatus::Active) {
+                    session.status = SessionStatus::Revoked;
+                    session.ended_at = now;
+                    ++revoked;
+                }
+            }
+            return revoked;
         }
 
         void commit() override
@@ -379,7 +405,7 @@ void testInvalidInputDoesNotWriteHistory()
     fx.seedAccount("admin", "Secret123!", Role::BQT);
 
     const std::string too_long_user(AuthService::kMaxUsernameLength + 1, 'a');
-    const std::string too_long_pass(AuthService::kMaxPasswordLength + 1, 'p');
+    const std::string too_long_pass(AuthService::kMaxPasswordBytes + 1, 'p');
 
     const LoginResult empty_user = fx.service.login("", "Secret123!", std::nullopt, fx.now);
     const LoginResult blank_user = fx.service.login("   \t  ", "Secret123!", std::nullopt, fx.now);
@@ -772,6 +798,219 @@ void testBcryptPasswordHasher()
     std::cout << "[PASS] testBcryptPasswordHasher\n";
 }
 
+// ============================================================================
+// 6. US-02 Change Password Unit Tests
+// ============================================================================
+
+void testChangePasswordSuccessAndRevokesAllSessions()
+{
+    AuthTestFixture fx;
+    const Account admin = fx.seedAccount("admin", "admin123", Role::BQT); // Legacy weak password
+    const Account cashier = fx.seedAccount("thuquy01", "Thuquy@123", Role::ThuQuy);
+
+    // Admin has 2 active sessions + 1 already logged-out session; cashier has 1 active session
+    const LoginResult admin_s1 = fx.service.login("admin", "admin123", std::nullopt, fx.now);
+    const LoginResult admin_s2 = fx.service.login("admin", "admin123", std::nullopt, fx.now + 1min);
+    const LoginResult admin_s3 = fx.service.login("admin", "admin123", std::nullopt, fx.now + 2min);
+    const LoginResult cashier_s1 =
+        fx.service.login("thuquy01", "Thuquy@123", std::nullopt, fx.now + 2min);
+    assert(admin_s1.success && admin_s2.success && admin_s3.success && cashier_s1.success);
+
+    assert(fx.service.logout(*admin_s3.session_id, fx.now + 3min).success);
+
+    // Upgrade legacy password via session 1 (with surrounding whitespace on token)
+    const TimePoint change_time = fx.now + 5min;
+    const Result changed = fx.service.changePassword("  " + *admin_s1.session_id + "  ", "admin123",
+                                                     "NewAdmin2026", change_time);
+    assert(changed.success);
+    assert(changed.code == ErrorCode::kNone);
+
+    // Both active admin sessions revoked with ended_at == change_time
+    const auto s1_after = fx.repo.findSessionById(*admin_s1.session_id);
+    const auto s2_after = fx.repo.findSessionById(*admin_s2.session_id);
+    const auto s3_after = fx.repo.findSessionById(*admin_s3.session_id);
+    const auto cashier_after = fx.repo.findSessionById(*cashier_s1.session_id);
+    assert(s1_after.has_value() && s1_after->status == SessionStatus::Revoked &&
+           s1_after->ended_at == change_time);
+    assert(s2_after.has_value() && s2_after->status == SessionStatus::Revoked &&
+           s2_after->ended_at == change_time);
+    // Already LoggedOut session & other user's Active session stay untouched
+    assert(s3_after.has_value() && s3_after->status == SessionStatus::LoggedOut);
+    assert(cashier_after.has_value() && cashier_after->status == SessionStatus::Active);
+
+    // Old sessions are immediately unusable
+    assert(!fx.service.getSessionInfo(*admin_s1.session_id, change_time + 1min).has_value());
+    assert(
+        !fx.service
+             .authorizeAction(*admin_s2.session_id, Permission::ViewHousehold, change_time + 1min)
+             .success);
+
+    // Account password hash + updated_at updated; old password fails, new password succeeds
+    const auto admin_after = fx.repo.findAccountById(admin.id);
+    assert(admin_after.has_value() && admin_after->updated_at == change_time);
+    assert(!fx.service.login("admin", "admin123", std::nullopt, change_time + 1min).success);
+    assert(fx.service.login("admin", "NewAdmin2026", std::nullopt, change_time + 2min).success);
+
+    // Unused variable guard
+    (void)cashier;
+    std::cout << "[PASS] testChangePasswordSuccessAndRevokesAllSessions\n";
+}
+
+void testChangePasswordPolicyAndUnicodeRules()
+{
+    AuthTestFixture fx;
+    fx.seedAccount("admin", "CurrentPass1", Role::BQT);
+    const LoginResult login = fx.service.login("admin", "CurrentPass1", std::nullopt, fx.now);
+    assert(login.success && login.session_id.has_value());
+    const std::string token = *login.session_id;
+    const int verify_before = fx.hasher.verify_calls;
+
+    // 1. Empty & >72-byte current_password rejected as kInvalidInput before bcrypt
+    const Result empty_cur = fx.service.changePassword(token, "", "ValidPass1", fx.now);
+    assert(!empty_cur.success && empty_cur.code == ErrorCode::kInvalidInput);
+
+    const std::string over_max(AuthService::kMaxPasswordBytes + 1, 'A');
+    const Result long_cur = fx.service.changePassword(token, over_max, "ValidPass1", fx.now);
+    assert(!long_cur.success && long_cur.code == ErrorCode::kInvalidInput);
+
+    // 2. Weak new passwords rejected (too short, missing upper/lower/digit, 5-char UTF-8 = 8B,
+    //    >72B, embedded NUL, and identical to current_password)
+    const std::string embedded_nul{"Abcd1234\0xyz", 12};
+    const std::string over_max_valid = "Aa1" + std::string(AuthService::kMaxPasswordBytes - 2, 'x');
+    const std::vector<std::string> bad_new_passwords = {
+        "",
+        "Ab1cdef",      // 7 chars
+        "abcdefgh1",    // no uppercase
+        "ABCDEFGH1",    // no lowercase
+        "Abcdefgh",     // no digit
+        "ĂăĐA1",        // 5 Unicode code points (8 UTF-8 bytes!) -> must fail min 8 chars
+        over_max_valid, // 73 bytes -> exceeds bcrypt cap
+        embedded_nul,   // embedded NUL byte
+        "CurrentPass1", // identical to current_password
+    };
+    for (const auto& bad : bad_new_passwords) {
+        const Result res = fx.service.changePassword(token, "CurrentPass1", bad, fx.now);
+        assert(!res.success);
+        assert(res.code == ErrorCode::kInvalidInput);
+    }
+
+    // All pure Phase-1 rejections must happen BEFORE calling hasher_.verify()
+    assert(fx.hasher.verify_calls == verify_before);
+
+    // 3. Valid password with '0' as the only digit passes (regression test for '0'..'9')
+    const Result zero_digit = fx.service.changePassword(token, "CurrentPass1", "Password0", fx.now);
+    assert(zero_digit.success);
+
+    // 4. Valid Vietnamese UTF-8 password with spaces passes, and exact 72-byte password passes
+    const LoginResult login2 = fx.service.login("admin", "Password0", std::nullopt, fx.now + 1min);
+    assert(login2.success && login2.session_id.has_value());
+    const Result utf8_ok =
+        fx.service.changePassword(*login2.session_id, "Password0", "Mat Khau Đẹp 1", fx.now + 2min);
+    assert(utf8_ok.success);
+
+    const LoginResult login3 =
+        fx.service.login("admin", "Mat Khau Đẹp 1", std::nullopt, fx.now + 3min);
+    assert(login3.success && login3.session_id.has_value());
+    const std::string exact_72 = "Aa1" + std::string(AuthService::kMaxPasswordBytes - 3, 'z');
+    assert(exact_72.size() == AuthService::kMaxPasswordBytes);
+    const Result max_ok =
+        fx.service.changePassword(*login3.session_id, "Mat Khau Đẹp 1", exact_72, fx.now + 4min);
+    assert(max_ok.success);
+
+    std::cout << "[PASS] testChangePasswordPolicyAndUnicodeRules\n";
+}
+
+void testChangePasswordAuthAndWrongCurrentPassword()
+{
+    AuthTestFixture fx;
+    const Account admin = fx.seedAccount("admin", "Admin@123", Role::BQT);
+    const LoginResult login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
+    assert(login.success && login.session_id.has_value());
+
+    // 1. Empty / unknown session token -> kUnauthorized
+    assert(fx.service.changePassword("   ", "Admin@123", "NewPass@123", fx.now).code ==
+           ErrorCode::kUnauthorized);
+    assert(fx.service.changePassword("missing-sess", "Admin@123", "NewPass@123", fx.now).code ==
+           ErrorCode::kUnauthorized);
+
+    // 2. Wrong current_password -> kUnauthorized, read-only (no DB write, no lockout mutation)
+    const int tx_before = fx.repo.total_write_tx_opened;
+    const Result wrong_pw =
+        fx.service.changePassword(*login.session_id, "Wrong@123", "NewPass@123", fx.now + 1min);
+    assert(!wrong_pw.success);
+    assert(wrong_pw.code == ErrorCode::kUnauthorized);
+    assert(fx.repo.total_write_tx_opened == tx_before);
+    assert(fx.repo.findAccountById(admin.id)->failed_attempt_count == 0);
+    assert(fx.repo.findAccountById(admin.id)->status == AccountStatus::Active);
+    assert(fx.repo.findSessionById(*login.session_id)->status == SessionStatus::Active);
+
+    // 3. Idle-expired session (>30m) persists Expired and returns kUnauthorized
+    const TimePoint expired_time = fx.now + 35min;
+    const Result expired =
+        fx.service.changePassword(*login.session_id, "Admin@123", "NewPass@123", expired_time);
+    assert(!expired.success);
+    assert(expired.code == ErrorCode::kUnauthorized);
+    const auto s_expired = fx.repo.findSessionById(*login.session_id);
+    assert(s_expired.has_value() && s_expired->status == SessionStatus::Expired &&
+           s_expired->ended_at == expired_time);
+
+    // 4. Disabled account rejected with kUnauthorized
+    const LoginResult login2 = fx.service.login("admin", "Admin@123", std::nullopt, expired_time);
+    assert(login2.success && login2.session_id.has_value());
+    fx.repo.setAccountStatus(admin.id, AccountStatus::Disabled);
+    const Result disabled = fx.service.changePassword(*login2.session_id, "Admin@123",
+                                                      "NewPass@123", expired_time + 1min);
+    assert(!disabled.success && disabled.code == ErrorCode::kUnauthorized);
+
+    std::cout << "[PASS] testChangePasswordAuthAndWrongCurrentPassword\n";
+}
+
+void testChangePasswordAtomicityAndBcryptOutsideTx()
+{
+    AuthTestFixture fx;
+    const Account admin = fx.seedAccount("admin", "Admin@123", Role::BQT);
+    const LoginResult login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
+    assert(login.success && login.session_id.has_value());
+
+    const auto before = fx.repo.findAccountById(admin.id);
+    assert(before.has_value());
+
+    bool saw_open_tx_during_bcrypt = false;
+    fx.hasher.on_verify = [&]() {
+        if (fx.repo.active_write_tx_count > 0) {
+            saw_open_tx_during_bcrypt = true;
+        }
+    };
+    fx.hasher.on_hash = [&]() {
+        if (fx.repo.active_write_tx_count > 0) {
+            saw_open_tx_during_bcrypt = true;
+        }
+    };
+
+    // 1. Optimistic-lock conflict on updateAccount -> kConflict, session stays Active, no commit
+    fx.repo.force_next_account_update_conflict = true;
+    const Result conflict =
+        fx.service.changePassword(*login.session_id, "Admin@123", "NewPass@123", fx.now + 1min);
+    assert(!conflict.success && conflict.code == ErrorCode::kConflict);
+    assert(!saw_open_tx_during_bcrypt);
+    assert(fx.repo.active_write_tx_count == 0);
+    assert(fx.repo.findAccountById(admin.id)->password_hash == before->password_hash);
+    assert(fx.repo.findSessionById(*login.session_id)->status == SessionStatus::Active);
+
+    // 2. Concurrent logout causing revokeAllActiveSessions == 0 -> kUnauthorized AND rolls back
+    //    the password update!
+    fx.repo.force_next_revoke_zero = true;
+    const Result raced_logout =
+        fx.service.changePassword(*login.session_id, "Admin@123", "NewPass@123", fx.now + 2min);
+    assert(!raced_logout.success && raced_logout.code == ErrorCode::kUnauthorized);
+    assert(!saw_open_tx_during_bcrypt);
+    assert(fx.repo.active_write_tx_count == 0);
+    assert(fx.repo.findAccountById(admin.id)->password_hash == before->password_hash);
+    assert(fx.repo.findAccountById(admin.id)->version == before->version);
+
+    std::cout << "[PASS] testChangePasswordAtomicityAndBcryptOutsideTx\n";
+}
+
 } // namespace
 
 int main()
@@ -791,6 +1030,12 @@ int main()
     testAuthorizeActionConcurrentLogoutAndDisabledAccount();
     testBcryptPasswordHasher();
 
-    std::cout << "=== ALL 13 US-01 AUTH UNIT TESTS PASSED ===\n";
+    // All US-02 Change Password scenarios
+    testChangePasswordSuccessAndRevokesAllSessions();
+    testChangePasswordPolicyAndUnicodeRules();
+    testChangePasswordAuthAndWrongCurrentPassword();
+    testChangePasswordAtomicityAndBcryptOutsideTx();
+
+    std::cout << "=== ALL 17 US-01/US-02 AUTH UNIT TESTS PASSED ===\n";
     return 0;
 }

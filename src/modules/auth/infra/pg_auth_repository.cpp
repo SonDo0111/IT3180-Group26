@@ -26,6 +26,7 @@ public:
     Session createSession(std::int64_t account_id, TimePoint now) override;
     bool updateSession(const Session& session) override;
     void appendLoginHistory(const LoginHistoryEntry& entry) override;
+    std::int64_t revokeAllActiveSessions(std::int64_t account_id, TimePoint now) override;
     void commit() override { tx_.commit(); }
 
 private:
@@ -282,6 +283,19 @@ bool PgAuthWriteTransaction::updateSession(const Session& session)
         return false;
     }
     return true;
+}
+
+constexpr std::string_view kRevokeAllActiveSessionsQuery{
+    "UPDATE sessions "
+    "SET status = 'REVOKED', "
+    "ended_at = TIMESTAMPTZ 'EPOCH' + ($1::BIGINT * INTERVAL '1 microsecond') "
+    "WHERE account_id = $2 AND status = 'ACTIVE'"};
+
+std::int64_t PgAuthWriteTransaction::revokeAllActiveSessions(std::int64_t account_id, TimePoint now)
+{
+    pqxx::params parms{timePointToEpochMicro(now), account_id};
+    pqxx::result result{tx_.exec(kRevokeAllActiveSessionsQuery, parms)};
+    return static_cast<std::int64_t>(result.affected_rows());
 }
 
 } // namespace

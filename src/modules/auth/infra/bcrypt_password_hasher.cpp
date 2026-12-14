@@ -40,7 +40,7 @@ BcryptPasswordHasher::BcryptPasswordHasher(unsigned long cost) : cost_(cost)
 
 std::string BcryptPasswordHasher::hash(std::string_view plain_password) const
 {
-    const bool is_valid = !plain_password.empty() && plain_password.size() <= kMaxPasswordLength &&
+    const bool is_valid = !plain_password.empty() && plain_password.size() <= kMaxPasswordBytes &&
                           plain_password.find('\0') == std::string_view::npos;
     if (!is_valid) {
         throw std::invalid_argument(
@@ -70,7 +70,7 @@ bool BcryptPasswordHasher::verify(std::string_view plain_password,
     const bool has_bcrypt_prefix = password_hash.starts_with("$2b$") ||
                                    password_hash.starts_with("$2a$") ||
                                    password_hash.starts_with("$2y$");
-    const bool is_valid = !plain_password.empty() && plain_password.size() <= kMaxPasswordLength &&
+    const bool is_valid = !plain_password.empty() && plain_password.size() <= kMaxPasswordBytes &&
                           plain_password.find('\0') == std::string_view::npos &&
                           password_hash.find('\0') == std::string_view::npos && has_bcrypt_prefix;
     if (!is_valid) {

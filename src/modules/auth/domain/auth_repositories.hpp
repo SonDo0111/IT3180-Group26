@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/types.hpp"
 #include "modules/auth/domain/auth_models.hpp"
 
 #include <cstdint>
@@ -25,6 +26,7 @@ public:
     virtual Session createSession(std::int64_t account_id, TimePoint now) = 0;
     // Login Audit History (append-only)
     virtual void appendLoginHistory(const LoginHistoryEntry& entry) = 0;
+    virtual std::int64_t revokeAllActiveSessions(std::int64_t account_id, TimePoint now) = 0;
     virtual void commit() = 0;
 
 protected:
