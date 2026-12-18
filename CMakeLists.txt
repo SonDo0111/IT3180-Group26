@@ -13,6 +13,7 @@ add_library(apartment_core
     src/core/types.cpp
     src/core/db/pg_database.cpp
     src/modules/auth/infra/bcrypt_password_hasher.cpp
+    src/modules/auth/infra/openssl_token_crypto_provider.cpp
     src/modules/auth/infra/pg_auth_repository.cpp
     src/modules/auth/service/auth_service.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
@@ -28,10 +29,11 @@ target_include_directories(apartment_core PUBLIC
 )
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(PQXX REQUIRED IMPORTED_TARGET libpqxx)
+find_package(OpenSSL REQUIRED)
 
 target_link_libraries(apartment_core
     PUBLIC PkgConfig::PQXX
-    PRIVATE crypt
+    PRIVATE crypt OpenSSL::Crypto
 )
 
 add_executable(apartment_management
@@ -51,9 +53,26 @@ add_test(NAME US03_US04_Household_UnitTests COMMAND unit_tests)
 add_executable(auth_unit_tests
     tests/unit/test_us01_auth.cpp
 )
+target_include_directories(auth_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
 target_link_libraries(auth_unit_tests PRIVATE apartment_core)
 
 add_test(NAME US01_Auth_UnitTests COMMAND auth_unit_tests)
+
+add_executable(us02_change_password_unit_tests
+    tests/unit/test_us02_change_password.cpp
+)
+target_include_directories(us02_change_password_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(us02_change_password_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US02_ChangePassword_UnitTests COMMAND us02_change_password_unit_tests)
+
+add_executable(us15_registration_unit_tests
+    tests/unit/test_us15_registration.cpp
+)
+target_include_directories(us15_registration_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(us15_registration_unit_tests PRIVATE apartment_core)
+
+add_test(NAME US15_Registration_UnitTests COMMAND us15_registration_unit_tests)
 
 add_executable(auth_pg_integration_tests
     tests/integration/test_pg_auth_repository.cpp

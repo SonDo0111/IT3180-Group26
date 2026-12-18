@@ -2,6 +2,7 @@
 #include "core/types.hpp"
 #include "modules/auth/domain/auth_models.hpp"
 #include "modules/auth/infra/bcrypt_password_hasher.hpp"
+#include "modules/auth/infra/openssl_token_crypto_provider.hpp"
 #include "modules/auth/infra/pg_auth_repository.hpp"
 #include "modules/auth/service/auth_service.hpp"
 
@@ -15,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace {
 
@@ -36,6 +38,12 @@ void cleanupTestAccounts(PgDatabase& db)
 {
     pqxx::connection conn = db.openConnection();
     pqxx::work tx{conn};
+    (void)tx.exec("DELETE FROM registration_codes WHERE issued_by IN "
+                  "(SELECT id FROM accounts "
+                  "WHERE LOWER(username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\') "
+                  "OR used_by_account_id IN "
+                  "(SELECT id FROM accounts "
+                  "WHERE LOWER(username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\')");
     (void)tx.exec("DELETE FROM login_history "
                   "WHERE LOWER(attempted_username) LIKE 'it\\_pg\\_test\\_%' ESCAPE '\\'");
     (void)tx.exec("DELETE FROM sessions WHERE account_id IN "
@@ -268,7 +276,8 @@ void testSessionLifecycleAndZombiePrevention(PgDatabase& db, PgAuthRepository& r
 void testAppendLoginHistoryAndEndToEndAuthService(PgDatabase& db, PgAuthRepository& repo)
 {
     BcryptPasswordHasher hasher{4};
-    AuthService service{repo, hasher};
+    OpenSslTokenCryptoProvider crypto{};
+    AuthService service{repo, hasher, crypto};
 
     const TimePoint t0 = TimePoint{1'765'200'000'000'000us};
     const std::int64_t account_id = insertFixtureAccount(
@@ -324,7 +333,7 @@ void testWriteTransactionAtomicityAndRollback(PgDatabase& db, PgAuthRepository& 
     expect(initial.has_value());
     expect(initial->version == 1);
 
-    // A. RAII rollback: dropping IAuthWriteTransaction without commit() rolls back all 3 writes
+    // A. RAII rollback: dropping IAuthTransactionWriter without commit() rolls back all 3 writes
     std::string rolled_back_session_id{};
     {
         auto tx = repo.beginWrite();
@@ -433,7 +442,8 @@ void testWriteTransactionAtomicityAndRollback(PgDatabase& db, PgAuthRepository& 
 void testRevokeAllActiveSessionsAndChangePasswordE2E(PgDatabase& db, PgAuthRepository& repo)
 {
     BcryptPasswordHasher hasher{4};
-    AuthService service{repo, hasher};
+    OpenSslTokenCryptoProvider crypto{};
+    AuthService service{repo, hasher, crypto};
 
     const TimePoint t0 = TimePoint{1'765'400'000'000'000us};
     const std::int64_t user_a = insertFixtureAccount(
@@ -505,6 +515,168 @@ void testRevokeAllActiveSessionsAndChangePasswordE2E(PgDatabase& db, PgAuthRepos
     expect(service.login("it_pg_test_chpw_a", "NewPassĐẹp2026", std::nullopt, t0 + 7min).success);
 }
 
+void testRegistrationCodesAndRegisterAccountE2E(PgDatabase& db, PgAuthRepository& repo)
+{
+    BcryptPasswordHasher hasher{4};
+    OpenSslTokenCryptoProvider crypto{};
+    AuthService service{repo, hasher, crypto};
+
+    const TimePoint t0 = TimePoint{1'765'500'000'000'000us};
+    const std::int64_t bqt_id = insertFixtureAccount(
+        db, "it_pg_test_reg_bqt", hasher.hash("BqtPass@123"), Role::BQT, "ACTIVE", t0);
+
+    // 1. Direct repository tests: BYTEA round-trip, ON CONFLICT DO NOTHING without aborting tx,
+    //    createAccount duplicate-username conflict, and consumeRegistrationCode boundaries/rollback
+    const Sha256Digest hash1 = crypto.sha256("23456789");
+    const Sha256Digest hash2 = crypto.sha256("ABCDEFGH");
+    const TimePoint expires1 = t0 + 24h;
+
+    expect(!repo.findRegistrationCodeByHash(hash1).has_value());
+
+    {
+        auto tx = repo.beginWrite();
+        expect(tx->createRegistrationCode(hash1, Role::ThuQuy, bqt_id, t0, expires1));
+        // Duplicate code_hash returns false WITHOUT aborting the surrounding PG transaction
+        expect(!tx->createRegistrationCode(hash1, Role::ThuQuy, bqt_id, t0, expires1));
+        // A second distinct hash still inserts cleanly in the same transaction
+        expect(tx->createRegistrationCode(hash2, Role::BQT, bqt_id, t0, expires1));
+        tx->commit();
+    }
+
+    const auto loaded1 = repo.findRegistrationCodeByHash(hash1);
+    expect(loaded1.has_value());
+    expect(loaded1->code_hash == hash1);
+    expect(loaded1->role == Role::ThuQuy);
+    expect(loaded1->issued_by == bqt_id);
+    expect(loaded1->issued_at == t0);
+    expect(loaded1->expires_at == expires1);
+    expect(!loaded1->used_at.has_value());
+    expect(!loaded1->used_by_account_id.has_value());
+
+    // createAccount populates full_name/phone, sets created_at == updated_at, and handles
+    // case-insensitive duplicate username cleanly via ON CONFLICT DO NOTHING
+    std::int64_t direct_acc_id = 0;
+    {
+        auto tx = repo.beginWrite();
+        const auto created = tx->createAccount(NewAccount{
+            .username = "it_pg_test_reg_direct",
+            .password_hash = hasher.hash("DirectPass1"),
+            .role = Role::ThuQuy,
+            .full_name = "Trần Thị Minh",
+            .phone = "0912345678",
+            .created_at = t0,
+        });
+        expect(created.has_value());
+        expect(created->id > 0);
+        expect(created->full_name == "Trần Thị Minh");
+        expect(created->phone == "0912345678");
+        expect(created->created_at == t0);
+        expect(created->updated_at == t0);
+        direct_acc_id = created->id;
+
+        // Case-insensitive duplicate returns nullopt without aborting the transaction
+        const auto dup = tx->createAccount(NewAccount{
+            .username = "IT_PG_TEST_REG_DIRECT",
+            .password_hash = hasher.hash("DirectPass1"),
+            .role = Role::ThuQuy,
+            .full_name = "Duplicate",
+            .phone = "0912345678",
+            .created_at = t0,
+        });
+        expect(!dup.has_value());
+        tx->commit();
+    }
+
+    // consumeRegistrationCode rejects wrong role, backdated used_at < issued_at, and
+    // exact expired used_at == expires_at; uncommitted consumption rolls back cleanly via RAII
+    {
+        auto tx = repo.beginWrite();
+        expect(!tx->consumeRegistrationCode(hash1, Role::BQT, direct_acc_id, t0));
+        expect(!tx->consumeRegistrationCode(hash1, Role::ThuQuy, direct_acc_id, t0 - 1us));
+        expect(!tx->consumeRegistrationCode(hash1, Role::ThuQuy, direct_acc_id, expires1));
+        expect(tx->consumeRegistrationCode(hash1, Role::ThuQuy, direct_acc_id, t0));
+        // Drop without commit -> RAII rollback must leave hash1 unused!
+    }
+    expect(!repo.findRegistrationCodeByHash(hash1)->used_at.has_value());
+
+    {
+        auto tx = repo.beginWrite();
+        // Exact same timestamp used_at == issued_at satisfies CHECK (used_at >= issued_at)
+        expect(tx->consumeRegistrationCode(hash1, Role::ThuQuy, direct_acc_id, t0));
+        // Second consumption fails
+        expect(!tx->consumeRegistrationCode(hash1, Role::ThuQuy, direct_acc_id, t0 + 1s));
+        tx->commit();
+    }
+    const auto consumed1 = repo.findRegistrationCodeByHash(hash1);
+    expect(consumed1.has_value());
+    expect(consumed1->used_at == t0);
+    expect(consumed1->used_by_account_id == direct_acc_id);
+
+    // 2. End-to-end AuthService US-15 against real PostgreSQL 17 + real bcrypt + real OpenSSL 3
+    const auto bqt_login =
+        service.login("it_pg_test_reg_bqt", "BqtPass@123", "10.0.0.5", t0 + 1min);
+    expect(bqt_login.success && bqt_login.session_id.has_value());
+
+    const auto issued_var =
+        service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, t0 + 2min);
+    expect(std::holds_alternative<IssuedRegistrationCode>(issued_var));
+    const auto& issued = std::get<IssuedRegistrationCode>(issued_var);
+    expect(issued.code.size() == AuthService::kRegistrationCodeChars);
+    expect(issued.role == Role::ThuQuy);
+    expect(issued.expires_at == t0 + 2min + AuthService::kRegistrationCodeTTL);
+
+    // Format the issued code with lowercase + hyphen to exercise Crockford normalization E2E
+    std::string formatted_code = issued.code.substr(0, 4) + "-" + issued.code.substr(4, 4);
+    for (char& ch : formatted_code) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+
+    const Result reg_ok = service.registerAccount(
+        RegisterAccountRequest{
+            .username = "it_pg_test_reg_new_cashier",
+            .password = "CashierPass2026",
+            .role = Role::ThuQuy,
+            .full_name = "Nguyễn Thị Hoa",
+            .phone = "0987654321",
+            .registration_code = " " + formatted_code + " ",
+        },
+        t0 + 5min);
+    expect(reg_ok.success);
+
+    // Hydrated account has full_name + phone and can log in immediately
+    const auto new_acc = repo.findAccountByUsername("it_pg_test_reg_new_cashier");
+    expect(new_acc.has_value());
+    expect(new_acc->full_name == "Nguyễn Thị Hoa");
+    expect(new_acc->phone == "0987654321");
+    expect(new_acc->role == Role::ThuQuy);
+
+    const auto new_login =
+        service.login("it_pg_test_reg_new_cashier", "CashierPass2026", "10.0.0.6", t0 + 6min);
+    expect(new_login.success && new_login.session_id.has_value());
+
+    // Newly registered ThuQuy cannot issue registration codes (403 Forbidden)
+    const auto forbidden_var =
+        service.issueRegistrationCode(*new_login.session_id, Role::ThuQuy, t0 + 7min);
+    expect(std::holds_alternative<Result>(forbidden_var));
+    expect(std::get<Result>(forbidden_var).code == ErrorCode::kForbidden);
+
+    // Reusing the same code fails cleanly with kInvalidInput
+    const Result replay = service.registerAccount(
+        RegisterAccountRequest{
+            .username = "it_pg_test_reg_replay",
+            .password = "CashierPass2026",
+            .role = Role::ThuQuy,
+            .full_name = "Replay User",
+            .phone = "0987654322",
+            .registration_code = issued.code,
+        },
+        t0 + 8min);
+    expect(!replay.success && replay.code == ErrorCode::kInvalidInput);
+    expect(!repo.findAccountByUsername("it_pg_test_reg_replay").has_value());
+}
+
 } // namespace
 
 int main()
@@ -536,6 +708,7 @@ int main()
     testAppendLoginHistoryAndEndToEndAuthService(db, repo);
     testWriteTransactionAtomicityAndRollback(db, repo);
     testRevokeAllActiveSessionsAndChangePasswordE2E(db, repo);
+    testRegistrationCodesAndRegisterAccountE2E(db, repo);
 
     std::cout << "[PASS] All PgAuthRepository PostgreSQL integration tests passed!\n";
     return 0;

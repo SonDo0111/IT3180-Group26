@@ -6,9 +6,11 @@
 #include "modules/auth/domain/auth_repositories.hpp"
 
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <optional>
 #include <pqxx/pqxx>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -18,15 +20,20 @@ namespace it3180::auth {
 // These are file-scoped helpers.
 namespace {
 
-class PgAuthWriteTransaction final : public IAuthWriteTransaction {
+class PgAuthWriteTransaction final : public IAuthTransactionWriter {
 public:
     explicit PgAuthWriteTransaction(const PgDatabase& db) : cx_{db.openConnection()}, tx_{cx_} {}
 
+    std::optional<Account> createAccount(const NewAccount& new_account) override;
     bool updateAccount(const Account& account) override;
     Session createSession(std::int64_t account_id, TimePoint now) override;
     bool updateSession(const Session& session) override;
     void appendLoginHistory(const LoginHistoryEntry& entry) override;
     std::int64_t revokeAllActiveSessions(std::int64_t account_id, TimePoint now) override;
+    bool createRegistrationCode(const Sha256Digest& code_hash, Role role, std::int64_t issued_by,
+                                TimePoint issued_at, TimePoint expires_at) override;
+    bool consumeRegistrationCode(const Sha256Digest& code_hash, Role expected_role,
+                                 std::int64_t used_by_account_id, TimePoint used_at) override;
     void commit() override { tx_.commit(); }
 
 private:
@@ -84,21 +91,57 @@ Account mapAccountRow(const pqxx::row& row)
     result.version = row["version"].as<std::int32_t>();
     result.created_at = epochMicroToTimePoint(row["created_at_us"].as<std::int64_t>()).value();
     result.updated_at = epochMicroToTimePoint(row["updated_at_us"].as<std::int64_t>()).value();
+    result.full_name = row["full_name"].as<std::optional<std::string>>();
+    result.phone = row["phone"].as<std::optional<std::string>>();
     return result;
+}
+
+constexpr std::string_view kInsertAccountQueryPrefix{
+    "INSERT INTO accounts "
+    "(username, password_hash, role, full_name, phone, created_at, updated_at) "
+    "VALUES ("
+    "$1, "
+    "$2, "
+    "$3, "
+    "$4, "
+    "$5, "
+    "TIMESTAMPTZ 'EPOCH' + ($6::BIGINT * INTERVAL '1 microsecond'), "
+    "TIMESTAMPTZ 'EPOCH' + ($6::BIGINT * INTERVAL '1 microsecond')"
+    ") "
+    "ON CONFLICT (LOWER(username)) DO NOTHING "
+    "RETURNING "};
+
+constexpr std::string_view kAccountColumns{
+    "id, username, password_hash, role, status, failed_attempt_count,"
+    "((extract(epoch from first_failed_attempt_at))*1000000)::BIGINT as first_failed_attempt_at_us,"
+    "((extract(epoch from locked_until))*1000000)::BIGINT as locked_until_us,"
+    "version,"
+    "((extract(epoch from created_at))*1000000)::BIGINT as created_at_us,"
+    "((extract(epoch from updated_at))*1000000)::BIGINT as updated_at_us,"
+    "full_name, phone "};
+
+std::optional<Account> PgAuthWriteTransaction::createAccount(const NewAccount& new_account)
+{
+    const std::string kInsertAccountQuery{std::string{kInsertAccountQueryPrefix} +
+                                          std::string{kAccountColumns}};
+    pqxx::params parms{new_account.username,
+                       new_account.password_hash,
+                       roleToString(new_account.role),
+                       new_account.full_name,
+                       new_account.phone,
+                       timePointToEpochMicro(new_account.created_at)};
+
+    pqxx::result res{tx_.exec(kInsertAccountQuery, parms)};
+    if (res.empty()) {
+        return std::nullopt;
+    }
+
+    return mapAccountRow(res[0]);
 }
 
 } // namespace
 
 PgAuthRepository::PgAuthRepository(PgDatabase& db) : db_{db} {}
-
-constexpr std::string_view kAccountSelectionBase{
-    "select id, username, password_hash, role, status, failed_attempt_count,"
-    "((extract(epoch from first_failed_attempt_at))*1000000)::BIGINT as first_failed_attempt_at_us,"
-    "((extract(epoch from locked_until))*1000000)::BIGINT as locked_until_us,"
-    "version,"
-    "((extract(epoch from created_at))*1000000)::BIGINT as created_at_us,"
-    "((extract(epoch from updated_at))*1000000)::BIGINT as updated_at_us "
-    "from accounts"};
 
 std::optional<Account> PgAuthRepository::findAccountById(std::int64_t account_id) const
 {
@@ -106,7 +149,8 @@ std::optional<Account> PgAuthRepository::findAccountById(std::int64_t account_id
     pqxx::read_transaction tx{cx};
 
     pqxx::result res{
-        tx.exec(std::string(kAccountSelectionBase) + " where id = $1", pqxx::params{account_id})};
+        tx.exec("SELECT " + std::string(kAccountColumns) + " FROM accounts " + " where id = $1",
+                pqxx::params{account_id})};
 
     if (res.empty()) {
         return std::nullopt;
@@ -119,9 +163,9 @@ std::optional<Account> PgAuthRepository::findAccountByUsername(std::string_view 
 {
     pqxx::connection cx{db_.openConnection()};
     pqxx::read_transaction tx{cx};
-    pqxx::result res{
-        tx.exec(std::string(kAccountSelectionBase) + " where lower(username) = lower($1)",
-                pqxx::params{username})};
+    pqxx::result res{tx.exec("SELECT " + std::string(kAccountColumns) + " FROM accounts " +
+                                 " where lower(username) = lower($1)",
+                             pqxx::params{username})};
     if (res.empty()) {
         return std::nullopt;
     }
@@ -355,8 +399,115 @@ void PgAuthWriteTransaction::appendLoginHistory(const LoginHistoryEntry& entry)
     (void)tx_.exec(kAppendLoginHistoryQuery, parms);
 }
 
+pqxx::bytes_view toBytesView(const Sha256Digest& digest) noexcept
+{
+    const auto bytes{std::as_bytes(std::span{digest})};
+    return {bytes.data(), bytes.size()};
+}
+
+Sha256Digest toSha256Digest(const pqxx::bytes& bytes)
+{
+    Sha256Digest result{};
+    if (bytes.size() != result.size()) {
+        throw std::runtime_error("Unexpected SHA-256 digest length from PostgreSQL: expected " +
+                                 std::to_string(result.size()) + " bytes, got " +
+                                 std::to_string(bytes.size()) + ".");
+    }
+    std::memcpy(result.data(), bytes.data(), result.size());
+    return result;
+}
+
+constexpr std::string_view kRegistrationCodeColumns{
+    "code_hash, role, issued_by, "
+    "(EXTRACT(EPOCH FROM issued_at) * 1000000)::BIGINT AS issued_at_us, "
+    "(EXTRACT(EPOCH FROM expires_at) * 1000000)::BIGINT AS expires_at_us, "
+    "(EXTRACT(EPOCH FROM used_at) * 1000000)::BIGINT AS used_at_us, "
+    "used_by_account_id "};
+
+bool PgAuthWriteTransaction::createRegistrationCode(const Sha256Digest& code_hash, Role role,
+                                                    std::int64_t issued_by, TimePoint issued_at,
+                                                    TimePoint expires_at)
+{
+    constexpr std::string_view kInsertRegistrationCode{
+        "INSERT INTO registration_codes"
+        "(code_hash, role, issued_by, issued_at, expires_at)"
+        "VALUES"
+        "("
+        "$1,"
+        "$2,"
+        "$3,"
+        "TIMESTAMPTZ 'EPOCH' + ($4::BIGINT * INTERVAL '1 MICROSECOND'),"
+        "TIMESTAMPTZ 'EPOCH' + ($5::BIGINT * INTERVAL '1 MICROSECOND')"
+        ") "
+        "ON CONFLICT (code_hash) DO NOTHING"};
+
+    pqxx::params parms{toBytesView(code_hash), roleToString(role), issued_by,
+                       timePointToEpochMicro(issued_at), timePointToEpochMicro(expires_at)};
+
+    pqxx::result result{tx_.exec(kInsertRegistrationCode, parms)};
+
+    return (result.affected_rows() == 1);
+}
+
+bool PgAuthWriteTransaction::consumeRegistrationCode(const Sha256Digest& code_hash,
+                                                     Role expected_role,
+                                                     std::int64_t used_by_account_id,
+                                                     TimePoint used_at)
+{
+    constexpr std::string_view kUpdateRegistrationCodeQuery{
+        "UPDATE registration_codes "
+        "SET used_at = TIMESTAMPTZ 'EPOCH' + ($1::BIGINT * INTERVAL '1 MICROSECOND'),"
+        " used_by_account_id = $2 "
+        "WHERE used_at IS NULL "
+        "AND code_hash = $3 "
+        "AND issued_at <= TIMESTAMPTZ 'EPOCH' + ($1::BIGINT * INTERVAL '1 MICROSECOND') "
+        "AND expires_at > TIMESTAMPTZ 'EPOCH' + ($1::BIGINT * INTERVAL '1 MICROSECOND') "
+        "AND role = $4"};
+
+    pqxx::params parms{timePointToEpochMicro(used_at), used_by_account_id, toBytesView(code_hash),
+                       roleToString(expected_role)};
+
+    pqxx::result result{tx_.exec(kUpdateRegistrationCodeQuery, parms)};
+
+    return result.affected_rows() == 1;
+}
+
+RegistrationCode mapRegistrationCodeRow(const pqxx::row& row)
+{
+    RegistrationCode result{};
+    result.code_hash = toSha256Digest(row["code_hash"].as<pqxx::bytes>());
+    std::optional<Role> role_opt = parseRole(row["role"].as<std::string_view>());
+    if (!role_opt.has_value()) {
+        throw std::runtime_error("Invalid role");
+    }
+    result.role = role_opt.value();
+    result.issued_by = row["issued_by"].as<std::int64_t>();
+    result.issued_at = epochMicroToTimePoint(row["issued_at_us"].as<std::int64_t>()).value();
+    result.expires_at = epochMicroToTimePoint(row["expires_at_us"].as<std::int64_t>()).value();
+    result.used_at = epochMicroToTimePoint(row["used_at_us"].as<std::optional<std::int64_t>>());
+    result.used_by_account_id = row["used_by_account_id"].as<std::optional<std::int64_t>>();
+
+    return result;
+}
 } // namespace
-std::unique_ptr<IAuthWriteTransaction> PgAuthRepository::beginWrite()
+std::optional<RegistrationCode>
+PgAuthRepository::findRegistrationCodeByHash(const Sha256Digest& code_hash) const
+{
+    pqxx::connection cx{db_.openConnection()};
+
+    pqxx::read_transaction tx{cx};
+
+    pqxx::result result{tx.exec("SELECT " + std::string{kRegistrationCodeColumns} +
+                                    "FROM registration_codes WHERE code_hash = $1",
+                                pqxx::params{toBytesView(code_hash)})};
+
+    if (result.empty()) {
+        return std::nullopt;
+    }
+
+    return mapRegistrationCodeRow(result[0]);
+}
+std::unique_ptr<IAuthTransactionWriter> PgAuthRepository::beginWrite()
 {
     return std::make_unique<PgAuthWriteTransaction>(db_);
 }

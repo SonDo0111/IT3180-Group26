@@ -2,8 +2,10 @@
 
 #include "core/types.hpp"
 #include "modules/auth/domain/auth_models.hpp"
+#include "modules/auth/domain/auth_ports.hpp"
 #include "modules/auth/domain/auth_repositories.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,10 +23,15 @@ namespace {
 constexpr std::string_view kDummyBcryptHash =
     "$2b$10$2baUveKB1NMeCiTDbvrByegG2AAayLwQ3XCL84rzjcZwK9iEIujei";
 
+// 32-character Crockford Base32 alphabet (excludes I, L, O, U; exact 5 bits/char -> zero bias)
+constexpr std::string_view kCrockfordAlphabet{"0123456789ABCDEFGHJKMNPQRSTVWXYZ"};
+static_assert(kCrockfordAlphabet.size() == 32);
+
 } // namespace
 
-AuthService::AuthService(IAuthRepository& repo, IPasswordHasher& hasher)
-    : repo_(repo), hasher_(hasher)
+AuthService::AuthService(IAuthRepository& repo, IPasswordHasher& hasher,
+                         ITokenCryptoProvider& crypto_provider)
+    : repo_{repo}, hasher_{hasher}, crypto_provider_{crypto_provider}
 {
 }
 
@@ -43,8 +50,9 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     };
 
     // InvalidInput (no LoginHistory written)
-    const bool is_valid = !(username.empty() || username.size() > kMaxUsernameLength ||
-                            password.empty() || password.size() > kMaxPasswordBytes);
+    const bool is_valid = !(username.empty() || username.size() > kMaxUsernameBytes ||
+                            username.find('\0') != std::string::npos || password.empty() ||
+                            password.size() > kMaxPasswordBytes);
     if (!is_valid) {
         return LoginResult{
             .success = false,
@@ -57,7 +65,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     auto account_opt = repo_.findAccountByUsername(username);
     if (!account_opt.has_value()) {
         (void)hasher_.verify(password, kDummyBcryptHash);
-        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
         tx->appendLoginHistory(
             makeHistory(std::nullopt, LoginHistoryResult::FailedInvalidCredentials));
         tx->commit();
@@ -72,7 +80,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
 
     // AccountDisabled
     if (account.status == AccountStatus::Disabled) {
-        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
         tx->appendLoginHistory(makeHistory(account.id, LoginHistoryResult::FailedAccountDisabled));
         tx->commit();
         return LoginResult{
@@ -86,7 +94,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     if (account.status == AccountStatus::Locked) {
         if (account.locked_until.has_value() && now < *account.locked_until) {
 
-            std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+            std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
             tx->appendLoginHistory(
                 makeHistory(account.id, LoginHistoryResult::FailedAccountLocked));
             tx->commit();
@@ -113,7 +121,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
         account.locked_until = std::nullopt;
         account.updated_at = now;
 
-        std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+        std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
         if (!tx->updateAccount(account)) {
             return LoginResult{
                 .success = false,
@@ -152,7 +160,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
         }
     }
     account.updated_at = now;
-    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
     if (!tx->updateAccount(account)) {
         return LoginResult{
             .success = false,
@@ -198,7 +206,7 @@ Result AuthService::logout(std::string_view session_id, TimePoint now)
     session.ended_at = now;
 
     // Instantiate write worker
-    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
     if (!tx->updateSession(session)) {
         return Result::fail("Failed to end session.", ErrorCode::kInternalError);
     }
@@ -240,7 +248,7 @@ authenticateSession(IAuthRepository& repo, std::string_view session_token, TimeP
         session.ended_at = now;
 
         // Instantiate write worker
-        std::unique_ptr<IAuthWriteTransaction> tx{repo.beginWrite()};
+        std::unique_ptr<IAuthTransactionWriter> tx{repo.beginWrite()};
         if (tx->updateSession(session)) {
             tx->commit();
         }
@@ -271,7 +279,7 @@ Result AuthService::authorizeAction(std::string_view session_token, Permission r
 
     session.last_activity_at = now;
     // Instantiate write worker
-    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
     if (!tx->updateSession(session)) {
         return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
     }
@@ -310,6 +318,15 @@ std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view session_
 }
 
 namespace {
+std::size_t countUtf8CodePoints(std::string_view input)
+{
+    std::size_t code_points{0};
+    for (const std::uint8_t c : input) {
+        code_points += ((c & 0xC0U) != 0x80U) ? 1U : 0U;
+    }
+    return code_points;
+}
+
 bool isValidPassword(std::string_view password)
 {
     if (password.empty() || password.size() > AuthService::kMaxPasswordBytes) {
@@ -318,17 +335,16 @@ bool isValidPassword(std::string_view password)
     bool hasUpper{false};
     bool hasLower{false};
     bool hasDigit{false};
-    std::size_t code_points{0};
-    for (std::uint8_t c : password) {
+    for (const std::uint8_t c : password) {
         if (c == '\0') {
             return false;
         }
         hasUpper = hasUpper || (c >= 'A' && c <= 'Z');
         hasLower = hasLower || (c >= 'a' && c <= 'z');
         hasDigit = hasDigit || (c >= '0' && c <= '9');
-        code_points += ((c & 0xC0U) != 0x80U) ? 1U : 0U;
     }
-    return code_points >= AuthService::kMinPasswordLength && hasDigit && hasLower && hasUpper;
+    return countUtf8CodePoints(password) >= AuthService::kMinPasswordCodePoints && hasDigit &&
+           hasLower && hasUpper;
 }
 
 } // namespace
@@ -364,7 +380,7 @@ Result AuthService::changePassword(std::string_view session_token,
 
     account.password_hash = hasher_.hash(new_password);
     account.updated_at = now;
-    std::unique_ptr<IAuthWriteTransaction> tx{repo_.beginWrite()};
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
     if (!tx->updateAccount(account)) {
         return Result::fail("Concurrent account update detected. Please try again.",
                             ErrorCode::kConflict);
@@ -376,4 +392,194 @@ Result AuthService::changePassword(std::string_view session_token,
     return Result::ok("Password changed successfully. Please log in again.");
 }
 
+std::variant<IssuedRegistrationCode, Result>
+AuthService::issueRegistrationCode(std::string_view session_token, Role target_role, TimePoint now)
+{
+    auto session_var{authenticateSession(repo_, session_token, now)};
+    if (std::holds_alternative<Result>(session_var)) {
+        return std::get<Result>(session_var);
+    }
+    Session& session{std::get<AuthenticatedSession>(session_var).session};
+    Account& account{std::get<AuthenticatedSession>(session_var).account};
+
+    if (account.role != Role::BQT) {
+        return Result::fail("You do not have permission to issue registration codes.",
+                            ErrorCode::kForbidden);
+    }
+
+    session.last_activity_at = now;
+
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
+
+    if (!tx->updateSession(session)) {
+        return Result::fail("Session is invalid or inactive.", ErrorCode::kUnauthorized);
+    }
+
+    const TimePoint expires_at{now + kRegistrationCodeTTL};
+    std::array<std::uint8_t, kRegistrationCodeChars> raw_bytes{};
+    for (std::size_t i{0}; i < kMaxCodeGenerationAttempts; ++i) {
+        crypto_provider_.fillRandomBytes(raw_bytes);
+
+        std::string code{};
+        code.reserve(kRegistrationCodeChars);
+        for (const std::uint8_t b : raw_bytes) {
+            code.push_back(kCrockfordAlphabet[b & 0x1FU]);
+        }
+
+        const Sha256Digest code_hash{crypto_provider_.sha256(code)};
+        if (tx->createRegistrationCode(code_hash, target_role, account.id, now, expires_at)) {
+            tx->commit();
+            return IssuedRegistrationCode{
+                .code = std::move(code),
+                .role = target_role,
+                .expires_at = expires_at,
+            };
+        }
+    }
+    return Result::fail("Failed to generate a unique registration code. Please try again.",
+                        ErrorCode::kInternalError);
+}
+
+namespace {
+
+constexpr std::string_view kInvalidRegistrationCodeMessage{
+    "Registration code is invalid, expired, or has already been used."};
+
+std::optional<std::string> normalizeRegistrationCode(std::string_view input)
+{
+    if (input.empty()) {
+        return std::nullopt;
+    }
+
+    std::string normalized{};
+    normalized.reserve(AuthService::kRegistrationCodeChars);
+
+    for (const std::uint8_t raw : input) {
+        if (raw == ' ' || raw == '\t' || raw == '\r' || raw == '\n' || raw == '-') {
+            continue;
+        }
+
+        char ch = static_cast<char>(raw);
+        if (raw >= 'a' && raw <= 'z') {
+            ch = static_cast<char>(raw - 'a' + 'A');
+        }
+
+        if (ch == 'I' || ch == 'L') {
+            ch = '1';
+        }
+        else if (ch == 'O') {
+            ch = '0';
+        }
+
+        if (kCrockfordAlphabet.find(ch) == std::string_view::npos) {
+            return std::nullopt;
+        }
+
+        if (normalized.size() >= AuthService::kRegistrationCodeChars) {
+            return std::nullopt;
+        }
+        normalized.push_back(ch);
+    }
+
+    if (normalized.size() != AuthService::kRegistrationCodeChars) {
+        return std::nullopt;
+    }
+    return normalized;
+}
+
+bool isValidUsername(std::string_view username)
+{
+    if (username.empty() || username.size() > AuthService::kMaxUsernameBytes) {
+        return false;
+    }
+    for (const std::uint8_t c : username) {
+        const bool is_allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                                (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
+        if (!is_allowed) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isValidFullName(std::string_view full_name)
+{
+    return !full_name.empty() && full_name.find('\0') == std::string_view::npos &&
+           countUtf8CodePoints(full_name) <= AuthService::kMaxFullNameCodePoints;
+}
+
+bool isValidPhone(std::string_view phone)
+{
+    return phone.size() == AuthService::kPhoneDigits && phone[0] == '0' && isAllDigits(phone);
+}
+
+} // namespace
+
+Result AuthService::registerAccount(const RegisterAccountRequest& request, TimePoint now)
+{
+    // Phase 1: Validate inputs and pre-check registration code & username before slow bcrypt
+    const std::string username{trimCopy(request.username)};
+    const std::string full_name{trimCopy(request.full_name)};
+    const std::string phone{trimCopy(request.phone)};
+
+    if (!isValidFullName(full_name)) {
+        return Result::fail("Full name is required and must not exceed 120 characters.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (!isValidUsername(username)) {
+        return Result::fail("Username is required (max 64 characters) and may only contain "
+                            "letters, digits, '.', '_', or '-'.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (!isValidPhone(phone)) {
+        return Result::fail("Phone number must be 10 digits starting with 0.",
+                            ErrorCode::kInvalidInput);
+    }
+    if (!isValidPassword(request.password)) {
+        return Result::fail("Password must be at least 8 characters (max 72 bytes) and include an "
+                            "uppercase letter, a lowercase letter, and a digit.",
+                            ErrorCode::kInvalidInput);
+    }
+
+    const auto canonical_code_opt{normalizeRegistrationCode(request.registration_code)};
+    if (!canonical_code_opt.has_value()) {
+        return Result::fail(std::string{kInvalidRegistrationCodeMessage}, ErrorCode::kInvalidInput);
+    }
+
+    const Sha256Digest code_hash{crypto_provider_.sha256(*canonical_code_opt)};
+    const auto registration_opt{repo_.findRegistrationCodeByHash(code_hash)};
+    if (!registration_opt.has_value() || registration_opt->role != request.role ||
+        registration_opt->used_at.has_value() || now < registration_opt->issued_at ||
+        now >= registration_opt->expires_at) {
+        return Result::fail(std::string{kInvalidRegistrationCodeMessage}, ErrorCode::kInvalidInput);
+    }
+
+    if (repo_.findAccountByUsername(username).has_value()) {
+        return Result::fail("Username already exists.", ErrorCode::kConflict);
+    }
+
+    // Phase 2: Slow password hashing outside any DB connection/transaction
+    const std::string password_hash{hasher_.hash(request.password)};
+
+    // Phase 3: Atomic account creation + conditional registration code consumption
+    std::unique_ptr<IAuthTransactionWriter> tx{repo_.beginWrite()};
+    const auto created_account_opt{tx->createAccount(NewAccount{
+        .username = username,
+        .password_hash = password_hash,
+        .role = request.role,
+        .full_name = full_name,
+        .phone = phone,
+        .created_at = now,
+    })};
+    if (!created_account_opt.has_value()) {
+        return Result::fail("Username already exists.", ErrorCode::kConflict);
+    }
+
+    if (!tx->consumeRegistrationCode(code_hash, request.role, created_account_opt->id, now)) {
+        return Result::fail(std::string{kInvalidRegistrationCodeMessage}, ErrorCode::kInvalidInput);
+    }
+
+    tx->commit();
+    return Result::ok("Account registered successfully.");
+}
 } // namespace it3180::auth

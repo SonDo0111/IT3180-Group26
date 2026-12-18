@@ -19,7 +19,9 @@ public:
 
     std::optional<Session> findSessionById(std::string_view session_id) const override;
 
-    std::unique_ptr<IAuthWriteTransaction> beginWrite() override;
+    std::optional<RegistrationCode>
+    findRegistrationCodeByHash(const Sha256Digest& code_hash) const override;
+    std::unique_ptr<IAuthTransactionWriter> beginWrite() override;
 
 private:
     PgDatabase& db_;

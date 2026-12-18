@@ -2,6 +2,7 @@
 
 #include "core/types.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -43,6 +44,8 @@ struct Account {
     std::int32_t version{1};
     TimePoint created_at{};
     TimePoint updated_at{};
+    std::optional<std::string> full_name{std::nullopt};
+    std::optional<std::string> phone{std::nullopt};
 };
 
 struct Session {
@@ -72,6 +75,40 @@ struct LoginResult {
     std::optional<std::string> username{std::nullopt};
     std::optional<Role> role{std::nullopt};
     std::optional<TimePoint> locked_until{std::nullopt};
+};
+
+using Sha256Digest = std::array<std::uint8_t, 32>;
+
+struct RegistrationCode {
+    Sha256Digest code_hash{};
+    Role role{Role::ThuQuy};
+    std::int64_t issued_by{}; // issued_by_account_id //Ref 007_create_...sql
+    TimePoint issued_at{};
+    TimePoint expires_at{};
+    std::optional<TimePoint> used_at{std::nullopt};
+    std::optional<std::int64_t> used_by_account_id{std::nullopt};
+};
+
+struct RegisterAccountRequest {
+    std::string username{};
+    std::string password{};
+    Role role{Role::ThuQuy};
+    std::string full_name{};
+    std::string phone{};
+    std::string registration_code{};
+};
+struct NewAccount {
+    std::string username{};
+    std::string password_hash{};
+    Role role{Role::ThuQuy};
+    std::optional<std::string> full_name{std::nullopt};
+    std::optional<std::string> phone{std::nullopt};
+    TimePoint created_at{};
+};
+struct IssuedRegistrationCode {
+    std::string code{};
+    Role role{Role::ThuQuy};
+    TimePoint expires_at{};
 };
 
 } // namespace it3180::auth
