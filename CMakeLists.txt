@@ -16,6 +16,7 @@ add_library(apartment_core
     src/modules/auth/infra/openssl_token_crypto_provider.cpp
     src/modules/auth/infra/pg_auth_repository.cpp
     src/modules/auth/service/auth_service.cpp
+    src/modules/auth/api/auth_controller.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
     src/modules/household/api/household_controller.cpp
@@ -73,6 +74,14 @@ target_include_directories(us15_registration_unit_tests PRIVATE ${CMAKE_CURRENT_
 target_link_libraries(us15_registration_unit_tests PRIVATE apartment_core)
 
 add_test(NAME US15_Registration_UnitTests COMMAND us15_registration_unit_tests)
+
+add_executable(auth_controller_unit_tests
+    tests/unit/test_auth_controller.cpp
+)
+target_include_directories(auth_controller_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+target_link_libraries(auth_controller_unit_tests PRIVATE apartment_core)
+
+add_test(NAME AuthController_UnitTests COMMAND auth_controller_unit_tests)
 
 add_executable(auth_pg_integration_tests
     tests/integration/test_pg_auth_repository.cpp

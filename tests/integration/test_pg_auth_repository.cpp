@@ -293,10 +293,10 @@ void testAppendLoginHistoryAndEndToEndAuthService(PgDatabase& db, PgAuthReposito
     const auto login_res =
         service.login("IT_PG_TEST_E2E_ADMIN", "Correct@123", "10.0.0.1", t0 + 1s);
     expect(login_res.success);
-    expect(login_res.session_id.has_value());
+    expect(login_res.session_token.has_value());
     expect(login_res.account_id == account_id);
 
-    const std::string token = *login_res.session_id;
+    const std::string token = *login_res.session_token;
     const auto auth_ok = service.authorizeAction(token, Permission::ManageHousehold, t0 + 10min);
     expect(auth_ok.success);
 
@@ -497,17 +497,17 @@ void testRevokeAllActiveSessionsAndChangePasswordE2E(PgDatabase& db, PgAuthRepos
     // 2. End-to-end AuthService::changePassword against real PostgreSQL + real bcrypt
     const auto login1 = service.login("it_pg_test_chpw_a", "OldPass@123", "10.0.0.1", t0 + 1min);
     const auto login2 = service.login("it_pg_test_chpw_a", "OldPass@123", "10.0.0.2", t0 + 2min);
-    expect(login1.success && login1.session_id.has_value());
-    expect(login2.success && login2.session_id.has_value());
+    expect(login1.success && login1.session_token.has_value());
+    expect(login2.success && login2.session_token.has_value());
 
     const TimePoint change_time = t0 + 5min;
     const Result changed =
-        service.changePassword(*login1.session_id, "OldPass@123", "NewPassĐẹp2026", change_time);
+        service.changePassword(*login1.session_token, "OldPass@123", "NewPassĐẹp2026", change_time);
     expect(changed.success);
 
-    expect(repo.findSessionById(*login1.session_id)->status == SessionStatus::Revoked);
-    expect(repo.findSessionById(*login1.session_id)->ended_at == change_time);
-    expect(repo.findSessionById(*login2.session_id)->status == SessionStatus::Revoked);
+    expect(repo.findSessionById(*login1.session_token)->status == SessionStatus::Revoked);
+    expect(repo.findSessionById(*login1.session_token)->ended_at == change_time);
+    expect(repo.findSessionById(*login2.session_token)->status == SessionStatus::Revoked);
     expect(repo.findSessionById(b_s1.id)->status == SessionStatus::Active);
 
     // Old password rejected, new Vietnamese UTF-8 password accepted
@@ -615,10 +615,10 @@ void testRegistrationCodesAndRegisterAccountE2E(PgDatabase& db, PgAuthRepository
     // 2. End-to-end AuthService US-15 against real PostgreSQL 17 + real bcrypt + real OpenSSL 3
     const auto bqt_login =
         service.login("it_pg_test_reg_bqt", "BqtPass@123", "10.0.0.5", t0 + 1min);
-    expect(bqt_login.success && bqt_login.session_id.has_value());
+    expect(bqt_login.success && bqt_login.session_token.has_value());
 
     const auto issued_var =
-        service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, t0 + 2min);
+        service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, t0 + 2min);
     expect(std::holds_alternative<IssuedRegistrationCode>(issued_var));
     const auto& issued = std::get<IssuedRegistrationCode>(issued_var);
     expect(issued.code.size() == AuthService::kRegistrationCodeChars);
@@ -654,11 +654,11 @@ void testRegistrationCodesAndRegisterAccountE2E(PgDatabase& db, PgAuthRepository
 
     const auto new_login =
         service.login("it_pg_test_reg_new_cashier", "CashierPass2026", "10.0.0.6", t0 + 6min);
-    expect(new_login.success && new_login.session_id.has_value());
+    expect(new_login.success && new_login.session_token.has_value());
 
     // Newly registered ThuQuy cannot issue registration codes (403 Forbidden)
     const auto forbidden_var =
-        service.issueRegistrationCode(*new_login.session_id, Role::ThuQuy, t0 + 7min);
+        service.issueRegistrationCode(*new_login.session_token, Role::ThuQuy, t0 + 7min);
     expect(std::holds_alternative<Result>(forbidden_var));
     expect(std::get<Result>(forbidden_var).code == ErrorCode::kForbidden);
 

@@ -29,12 +29,12 @@ void testLoginSuccessAndAudit()
 
     assert(res.success);
     assert(res.error_code == AuthErrorCode::None);
-    assert(res.session_id.has_value());
+    assert(res.session_token.has_value());
     assert(res.account_id == admin.id);
     assert(res.username == "admin");
     assert(res.role == Role::BQT);
 
-    const auto session = fx.repo.findSessionById(*res.session_id);
+    const auto session = fx.repo.findSessionById(*res.session_token);
     assert(session.has_value());
     assert(session->status == SessionStatus::Active);
     assert(!session->ended_at.has_value());
@@ -56,7 +56,7 @@ void testLoginUnknownUserUsesDummyHash()
 
     assert(!res.success);
     assert(res.error_code == AuthErrorCode::InvalidCredentials);
-    assert(!res.session_id.has_value());
+    assert(!res.session_token.has_value());
 
     assert(fx.hasher.verify_calls == 1);
 
@@ -96,7 +96,7 @@ void testLockoutAndLazyUnlock()
     fx.now += 1min;
     const LoginResult unlocked = fx.service.login("thuquy01", "CorrectPass!", std::nullopt, fx.now);
     assert(unlocked.success);
-    assert(unlocked.session_id.has_value());
+    assert(unlocked.session_token.has_value());
 
     const auto updated = fx.repo.findAccountByUsername("thuquy01");
     assert(updated.has_value());
@@ -128,7 +128,7 @@ void testInvalidInputDoesNotWriteHistory()
          {empty_user, blank_user, long_user, embedded_nul, empty_pass, long_pass}) {
         assert(!res.success);
         assert(res.error_code == AuthErrorCode::InvalidInput);
-        assert(!res.session_id.has_value());
+        assert(!res.session_token.has_value());
     }
 
     assert(fx.repo.login_history.empty());
@@ -147,7 +147,7 @@ void testDisabledAccountRejected()
 
     assert(!res.success);
     assert(res.error_code == AuthErrorCode::AccountDisabled);
-    assert(!res.session_id.has_value());
+    assert(!res.session_token.has_value());
     assert(fx.repo.login_history.size() == 1);
     assert(fx.repo.login_history[0].account_id == disabled.id);
     assert(fx.repo.login_history[0].result == LoginHistoryResult::FailedAccountDisabled);
@@ -188,55 +188,55 @@ void testLogoutAndSessionIdleTimeout()
     fx.seedAccount("admin", "Secret123!", Role::BQT);
 
     const LoginResult login1 = fx.service.login("admin", "Secret123!", std::nullopt, fx.now);
-    assert(login1.success && login1.session_id.has_value());
+    assert(login1.success && login1.session_token.has_value());
 
     fx.now += 5min;
-    const Result out1 = fx.service.logout(*login1.session_id, fx.now);
+    const Result out1 = fx.service.logout(*login1.session_token, fx.now);
     assert(out1.success);
 
-    const auto ended_session = fx.repo.findSessionById(*login1.session_id);
+    const auto ended_session = fx.repo.findSessionById(*login1.session_token);
     assert(ended_session.has_value());
     assert(ended_session->status == SessionStatus::LoggedOut);
     assert(ended_session->ended_at.has_value());
 
-    const Result out_again = fx.service.logout(*login1.session_id, fx.now);
+    const Result out_again = fx.service.logout(*login1.session_token, fx.now);
     assert(!out_again.success);
     assert(out_again.code == ErrorCode::kUnauthorized);
 
     const LoginResult login2 = fx.service.login("admin", "Secret123!", std::nullopt, fx.now);
-    assert(login2.success && login2.session_id.has_value());
+    assert(login2.success && login2.session_token.has_value());
 
     fx.now += 31min;
-    assert(!fx.service.getSessionInfo(*login2.session_id, fx.now).has_value());
+    assert(!fx.service.getSessionInfo(*login2.session_token, fx.now).has_value());
 
     const Result auth_after_idle =
-        fx.service.authorizeAction(*login2.session_id, Permission::ViewHousehold, fx.now);
+        fx.service.authorizeAction(*login2.session_token, Permission::ViewHousehold, fx.now);
     assert(!auth_after_idle.success);
     assert(auth_after_idle.code == ErrorCode::kUnauthorized);
 
-    const auto expired_session = fx.repo.findSessionById(*login2.session_id);
+    const auto expired_session = fx.repo.findSessionById(*login2.session_token);
     assert(expired_session.has_value());
     assert(expired_session->status == SessionStatus::Expired);
     assert(expired_session->ended_at.has_value());
 
     const LoginResult login3 = fx.service.login("admin", "Secret123!", std::nullopt, fx.now);
-    assert(login3.success && login3.session_id.has_value());
+    assert(login3.success && login3.session_token.has_value());
 
     for (int step = 0; step < 24; ++step) {
         fx.now += 20min;
         const Result keep_alive =
-            fx.service.authorizeAction(*login3.session_id, Permission::ViewHousehold, fx.now);
+            fx.service.authorizeAction(*login3.session_token, Permission::ViewHousehold, fx.now);
         assert(keep_alive.success);
     }
 
     fx.now += 1min;
-    assert(!fx.service.getSessionInfo(*login3.session_id, fx.now).has_value());
+    assert(!fx.service.getSessionInfo(*login3.session_token, fx.now).has_value());
     const Result auth_after_abs =
-        fx.service.authorizeAction(*login3.session_id, Permission::ViewHousehold, fx.now);
+        fx.service.authorizeAction(*login3.session_token, Permission::ViewHousehold, fx.now);
     assert(!auth_after_abs.success);
     assert(auth_after_abs.code == ErrorCode::kUnauthorized);
 
-    const auto abs_expired = fx.repo.findSessionById(*login3.session_id);
+    const auto abs_expired = fx.repo.findSessionById(*login3.session_token);
     assert(abs_expired.has_value());
     assert(abs_expired->status == SessionStatus::Expired);
     assert(abs_expired->ended_at == fx.now);
@@ -253,24 +253,24 @@ void testRbacAuthorizeAction()
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
     const LoginResult cashier_login =
         fx.service.login("thuquy01", "Thuquy@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
-    assert(cashier_login.success && cashier_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
+    assert(cashier_login.success && cashier_login.session_token.has_value());
 
-    const auto bqt_info = fx.service.getSessionInfo(*bqt_login.session_id, fx.now);
+    const auto bqt_info = fx.service.getSessionInfo(*bqt_login.session_token, fx.now);
     assert(bqt_info.has_value());
     assert(bqt_info->username == "admin");
     assert(bqt_info->role == Role::BQT);
 
     const Result bqt_manage =
-        fx.service.authorizeAction(*bqt_login.session_id, Permission::ManageHousehold, fx.now);
+        fx.service.authorizeAction(*bqt_login.session_token, Permission::ManageHousehold, fx.now);
     assert(bqt_manage.success);
 
     const Result cashier_view =
-        fx.service.authorizeAction(*cashier_login.session_id, Permission::ViewHousehold, fx.now);
+        fx.service.authorizeAction(*cashier_login.session_token, Permission::ViewHousehold, fx.now);
     assert(cashier_view.success);
 
-    const Result cashier_manage =
-        fx.service.authorizeAction(*cashier_login.session_id, Permission::ManageHousehold, fx.now);
+    const Result cashier_manage = fx.service.authorizeAction(*cashier_login.session_token,
+                                                             Permission::ManageHousehold, fx.now);
     assert(!cashier_manage.success);
     assert(cashier_manage.code == ErrorCode::kForbidden);
 
@@ -296,7 +296,7 @@ void testOptimisticLockConflict()
 
     assert(!res.success);
     assert(res.error_code == AuthErrorCode::Conflict);
-    assert(!res.session_id.has_value());
+    assert(!res.session_token.has_value());
     assert(fx.repo.login_history.empty());
     assert(fx.repo.active_write_tx_count == 0);
     assert(fx.repo.total_write_tx_committed == 0);
@@ -369,18 +369,18 @@ void testAuthorizeActionConcurrentLogoutAndDisabledAccount()
     AuthTestFixture fx;
     const Account cashier = fx.seedAccount("thuquy01", "Thuquy@123", Role::ThuQuy);
     const LoginResult login = fx.service.login("thuquy01", "Thuquy@123", std::nullopt, fx.now);
-    assert(login.success && login.session_id.has_value());
+    assert(login.success && login.session_token.has_value());
 
     fx.repo.force_next_session_update_conflict = true;
     const Result raced =
-        fx.service.authorizeAction(*login.session_id, Permission::ViewHousehold, fx.now + 1min);
+        fx.service.authorizeAction(*login.session_token, Permission::ViewHousehold, fx.now + 1min);
     assert(!raced.success);
     assert(raced.code == ErrorCode::kUnauthorized);
     assert(fx.repo.active_write_tx_count == 0);
 
     fx.repo.setAccountStatus(cashier.id, AccountStatus::Disabled);
-    const Result disabled_res =
-        fx.service.authorizeAction(*login.session_id, Permission::ManageHousehold, fx.now + 2min);
+    const Result disabled_res = fx.service.authorizeAction(
+        *login.session_token, Permission::ManageHousehold, fx.now + 2min);
     assert(!disabled_res.success);
     assert(disabled_res.code == ErrorCode::kUnauthorized);
 

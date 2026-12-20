@@ -70,7 +70,7 @@ struct LoginResult {
     bool success{false};
     AuthErrorCode error_code{AuthErrorCode::None};
     std::string message{};
-    std::optional<std::string> session_id{std::nullopt};
+    std::optional<std::string> session_token{std::nullopt};
     std::optional<std::int64_t> account_id{std::nullopt};
     std::optional<std::string> username{std::nullopt};
     std::optional<Role> role{std::nullopt};

@@ -41,7 +41,7 @@ public:
                       std::optional<std::string> source_info = std::nullopt,
                       TimePoint now = std::chrono::system_clock::now());
 
-    Result logout(std::string_view session_id, TimePoint now = std::chrono::system_clock::now());
+    Result logout(std::string_view session_token, TimePoint now = std::chrono::system_clock::now());
 
     Result authorizeAction(std::string_view session_token, Permission required_permission,
                            TimePoint now = std::chrono::system_clock::now()) override;

@@ -137,7 +137,7 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
             .success = true,
             .error_code = AuthErrorCode::None,
             .message = "Login successful.",
-            .session_id = session.id,
+            .session_token = session.id,
             .account_id = account.id,
             .username = account.username,
             .role = account.role,
@@ -189,9 +189,9 @@ LoginResult AuthService::login(std::string_view raw_username, std::string_view p
     };
 }
 
-Result AuthService::logout(std::string_view session_id, TimePoint now)
+Result AuthService::logout(std::string_view session_token, TimePoint now)
 {
-    const std::string token = trimCopy(session_id);
+    const std::string token = trimCopy(session_token);
     if (token.empty()) {
         return Result::fail("Invalid session token.", ErrorCode::kUnauthorized);
     }
@@ -375,7 +375,7 @@ Result AuthService::changePassword(std::string_view session_token,
     }
 
     if (!hasher_.verify(current_password, account.password_hash)) {
-        return Result::fail("Current password is incorrect.", ErrorCode::kUnauthorized);
+        return Result::fail("Current password is incorrect.", ErrorCode::kInvalidInput);
     }
 
     account.password_hash = hasher_.hash(new_password);

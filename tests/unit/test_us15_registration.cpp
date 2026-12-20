@@ -79,8 +79,8 @@ void testIssueRegistrationCodeBqtSuccessAndRbac()
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
     const LoginResult cashier_login =
         fx.service.login("thuquy01", "Thuquy@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
-    assert(cashier_login.success && cashier_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
+    assert(cashier_login.success && cashier_login.session_token.has_value());
 
     // Verify exact Crockford Base32 encoding with 5-bit mask (b & 0x1F):
     // 0x00 -> '0', 0x01 -> '1', 0x0A -> 'A', 0x12 -> 'J' (skips I),
@@ -89,7 +89,7 @@ void testIssueRegistrationCodeBqtSuccessAndRbac()
 
     const TimePoint issue_time = fx.now + 5min;
     const auto issued_var =
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, issue_time);
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, issue_time);
     assert(std::holds_alternative<IssuedRegistrationCode>(issued_var));
 
     const auto& issued = std::get<IssuedRegistrationCode>(issued_var);
@@ -109,19 +109,19 @@ void testIssueRegistrationCodeBqtSuccessAndRbac()
     assert(!stored->used_by_account_id.has_value());
 
     // BQT session sliding activity timestamp was refreshed atomically
-    const auto bqt_sess = fx.repo.findSessionById(*bqt_login.session_id);
+    const auto bqt_sess = fx.repo.findSessionById(*bqt_login.session_token);
     assert(bqt_sess.has_value() && bqt_sess->last_activity_at == issue_time);
 
     // BQT can also issue codes for Role::BQT
     const auto bqt_code_var =
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::BQT, issue_time + 1min);
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::BQT, issue_time + 1min);
     assert(std::holds_alternative<IssuedRegistrationCode>(bqt_code_var));
     assert(std::get<IssuedRegistrationCode>(bqt_code_var).role == Role::BQT);
 
     // ThuQuy is rejected with 403 Forbidden without opening a write transaction
     const int tx_before = fx.repo.total_write_tx_opened;
     const auto forbidden_var =
-        fx.service.issueRegistrationCode(*cashier_login.session_id, Role::ThuQuy, issue_time);
+        fx.service.issueRegistrationCode(*cashier_login.session_token, Role::ThuQuy, issue_time);
     assert(std::holds_alternative<Result>(forbidden_var));
     assert(std::get<Result>(forbidden_var).code == ErrorCode::kForbidden);
     assert(fx.repo.total_write_tx_opened == tx_before);
@@ -131,8 +131,8 @@ void testIssueRegistrationCodeBqtSuccessAndRbac()
     assert(std::holds_alternative<Result>(missing_var));
     assert(std::get<Result>(missing_var).code == ErrorCode::kUnauthorized);
 
-    const auto expired_var =
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, issue_time + 40min);
+    const auto expired_var = fx.service.issueRegistrationCode(*bqt_login.session_token,
+                                                              Role::ThuQuy, issue_time + 40min);
     assert(std::holds_alternative<Result>(expired_var));
     assert(std::get<Result>(expired_var).code == ErrorCode::kUnauthorized);
 
@@ -144,12 +144,12 @@ void testIssueRegistrationCodeSessionRaceAndCollisionRetries()
     AuthTestFixture fx;
     fx.seedAccount("admin", "Admin@123", Role::BQT);
     const LoginResult login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
-    assert(login.success && login.session_id.has_value());
+    assert(login.success && login.session_token.has_value());
 
     // 1. Concurrent session revocation during Phase 3 -> kUnauthorized, zero codes created
     fx.repo.force_next_session_update_conflict = true;
     const auto raced_var =
-        fx.service.issueRegistrationCode(*login.session_id, Role::ThuQuy, fx.now + 1min);
+        fx.service.issueRegistrationCode(*login.session_token, Role::ThuQuy, fx.now + 1min);
     assert(std::holds_alternative<Result>(raced_var));
     assert(std::get<Result>(raced_var).code == ErrorCode::kUnauthorized);
     assert(fx.repo.registrationCodeCount() == 0);
@@ -158,20 +158,20 @@ void testIssueRegistrationCodeSessionRaceAndCollisionRetries()
     // 2. Two hash collisions followed by success on the 3rd attempt
     fx.repo.force_next_create_code_collisions = 2;
     const auto retry_ok =
-        fx.service.issueRegistrationCode(*login.session_id, Role::ThuQuy, fx.now + 2min);
+        fx.service.issueRegistrationCode(*login.session_token, Role::ThuQuy, fx.now + 2min);
     assert(std::holds_alternative<IssuedRegistrationCode>(retry_ok));
     assert(fx.repo.registrationCodeCount() == 1);
-    assert(fx.repo.findSessionById(*login.session_id)->last_activity_at == fx.now + 2min);
+    assert(fx.repo.findSessionById(*login.session_token)->last_activity_at == fx.now + 2min);
 
     // 3. Exhausting all 3 collision attempts -> kInternalError + RAII rollback of updateSession
     fx.repo.force_next_create_code_collisions = 3;
     const auto exhausted =
-        fx.service.issueRegistrationCode(*login.session_id, Role::ThuQuy, fx.now + 5min);
+        fx.service.issueRegistrationCode(*login.session_token, Role::ThuQuy, fx.now + 5min);
     assert(std::holds_alternative<Result>(exhausted));
     assert(std::get<Result>(exhausted).code == ErrorCode::kInternalError);
     assert(fx.repo.registrationCodeCount() == 1);
     assert(fx.repo.active_write_tx_count == 0);
-    assert(fx.repo.findSessionById(*login.session_id)->last_activity_at == fx.now + 2min);
+    assert(fx.repo.findSessionById(*login.session_token)->last_activity_at == fx.now + 2min);
 
     std::cout << "[PASS] testIssueRegistrationCodeSessionRaceAndCollisionRetries\n";
 }
@@ -181,12 +181,12 @@ void testRegisterAccountSuccessAndCrockfordNormalization()
     AuthTestFixture fx;
     fx.seedAccount("admin", "Admin@123", Role::BQT);
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
 
     // Issue code "0101ABCD" (contains '0' and '1' so we can test Crockford typo folding O/I/L)
     fx.crypto.queued_random_blocks.push_back({0x00, 0x01, 0x00, 0x01, 0x0A, 0x0B, 0x0C, 0x0D});
     const auto issued_var =
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, fx.now);
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, fx.now);
     assert(std::holds_alternative<IssuedRegistrationCode>(issued_var));
     assert(std::get<IssuedRegistrationCode>(issued_var).code == "0101ABCD");
 
@@ -254,9 +254,9 @@ void testRegisterAccountFieldValidationBeforeDbAndBcrypt()
     AuthTestFixture fx;
     fx.seedAccount("admin", "Admin@123", Role::BQT);
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
     const auto issued = std::get<IssuedRegistrationCode>(
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, fx.now));
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, fx.now));
 
     const int hash_before = fx.hasher.hash_calls;
 
@@ -349,12 +349,12 @@ void testRegisterAccountCodeStatesAntiOracleAndBoundaries()
     AuthTestFixture fx;
     fx.seedAccount("admin", "Admin@123", Role::BQT);
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
 
     const auto thuquy_code = std::get<IssuedRegistrationCode>(
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, fx.now));
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, fx.now));
     const auto bqt_code = std::get<IssuedRegistrationCode>(
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::BQT, fx.now));
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::BQT, fx.now));
 
     const int hash_before = fx.hasher.hash_calls;
 
@@ -465,9 +465,9 @@ void testRegisterAccountDuplicateUsernameAndPhase3RacesRollback()
     AuthTestFixture fx;
     fx.seedAccount("admin", "Admin@123", Role::BQT);
     const LoginResult bqt_login = fx.service.login("admin", "Admin@123", std::nullopt, fx.now);
-    assert(bqt_login.success && bqt_login.session_id.has_value());
+    assert(bqt_login.success && bqt_login.session_token.has_value());
     const auto issued = std::get<IssuedRegistrationCode>(
-        fx.service.issueRegistrationCode(*bqt_login.session_id, Role::ThuQuy, fx.now));
+        fx.service.issueRegistrationCode(*bqt_login.session_token, Role::ThuQuy, fx.now));
     const Sha256Digest code_hash = fx.crypto.sha256(issued.code);
 
     bool saw_open_tx_during_bcrypt = false;
