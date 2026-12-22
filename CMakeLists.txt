@@ -103,3 +103,50 @@ add_executable(us11_unit_tests
 target_link_libraries(us11_unit_tests PRIVATE apartment_core)
 
 add_test(NAME US11_HouseholdLookup_UnitTests COMMAND us11_unit_tests)
+
+# Opt-in HTTP server build; default configure stays offline-capable.
+option(IT3180_BUILD_SERVER "Build the Crow HTTP server" OFF)
+if(IT3180_BUILD_SERVER)
+    include(FetchContent)
+
+    set(CROW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(CROW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+    set(CROW_INSTALL OFF CACHE BOOL "" FORCE)
+    FetchContent_Declare(crow
+        GIT_REPOSITORY https://github.com/CrowCpp/Crow.git
+        GIT_TAG v1.2.1.2
+        GIT_SHALLOW TRUE
+    )
+    FetchContent_MakeAvailable(crow)
+
+    # Treat third-party Crow headers as system headers so -Wall -Wextra -Wpedantic stays strict on our code.
+    if(TARGET Crow)
+        get_target_property(_crow_includes Crow INTERFACE_INCLUDE_DIRECTORIES)
+        if(_crow_includes)
+            set_target_properties(Crow PROPERTIES
+                INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${_crow_includes}"
+            )
+        endif()
+    endif()
+
+    add_library(auth_http_routes
+        src/modules/auth/api/auth_routes.cpp
+    )
+    target_link_libraries(auth_http_routes
+        PUBLIC apartment_core Crow::Crow
+    )
+
+    add_executable(auth_routes_unit_tests
+        tests/unit/test_auth_routes.cpp
+    )
+    target_include_directories(auth_routes_unit_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/tests)
+    target_link_libraries(auth_routes_unit_tests PRIVATE auth_http_routes)
+    add_test(NAME AuthRoutes_UnitTests COMMAND auth_routes_unit_tests)
+
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/src/app/http_server.cpp")
+        add_executable(apartment_server
+            src/app/http_server.cpp
+        )
+        target_link_libraries(apartment_server PRIVATE auth_http_routes)
+    endif()
+endif()
