@@ -13,6 +13,12 @@ public:
                     InvoiceGeneration& stats) override;
     std::vector<Invoice> list(std::string_view period) const override;
     std::optional<InvoiceDetail> find(std::int64_t id) const override;
+    Result recordPayment(std::int64_t id, const PaymentRequest& payment,
+                         std::string_view actor, PaymentOutcome& outcome) override;
+    std::optional<std::vector<Receipt>> listReceipts(std::int64_t invoice_id) const override;
+    std::optional<std::vector<Receipt>> householdReceipts(std::string_view apartment) const override;
+    std::optional<ReceiptDetail> findReceipt(std::int64_t id) const override;
+    Result voidReceipt(std::int64_t id, std::string_view reason, std::string_view actor) override;
 
 private:
     std::string connection_string_;

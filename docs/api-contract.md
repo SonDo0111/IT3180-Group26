@@ -76,6 +76,14 @@ the notice was created, the prorated days and the total in whole VND. Each line
 is rounded to whole VND before totaling. Monthly mandatory vehicle fees require
 vehicle data, which is outside the v1.0 vehicle-fee scope.
 
+US-10 payments take `amount_vnd` (positive integer), `request_id` (UUID reused
+when retrying the same payment) and optional `confirm_excess`. An unconfirmed
+overpayment returns `409` with `data.excess_vnd`; confirmation records the surplus
+as household credit. Newly generated later invoices apply available credit from
+earlier periods. Receipt cancellation accepts `reason`, keeps the receipt in
+history and reverses both the payment and any credit allocated from it. Apply
+migration 010 before running the US-10 server.
+
 ## 6. Reports
 
 | Method | Endpoint | Description | Access | User Story |
