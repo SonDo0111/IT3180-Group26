@@ -1,7 +1,7 @@
 #pragma once
 
 #include "modules/report/financial_report.hpp"
-#include "modules/report/xlsx.hpp"
+#include "core/xlsx.hpp"
 
 namespace it3180 {
 
