@@ -52,10 +52,14 @@ migration 007 before using these endpoints.
 | GET | /residents/{id}/events | View resident events | BQT | US-05, US-17 |
 | POST | /residents/{id}/events | Record residency change, move-out or death | BQT | US-05, US-17 |
 | POST | /households/{code}/births | Record newborn resident | BQT | US-17 |
+| POST | /households/{code}/move-out | Ghi nhận hộ chuyển đi | BQT | US-18 |
+| POST | /households/{code}/split | Tách nhân khẩu sang căn hộ mới | BQT | US-18 |
 
 - `GET /households` nhận `q` để tìm theo số căn hoặc tên chủ hộ không dấu, và `status` nhận `ACTIVE` hoặc `MOVED_OUT`.
 - `GET /households/{code}/residents` mặc định chỉ trả nhân khẩu đang cư trú. Thêm `include_inactive=1` để xem cả nhân khẩu đã chuyển đi hoặc qua đời.
 - `POST /residents/{id}/events` nhận `type`: `TEMPORARY_STAY`, `TEMPORARY_ABSENCE`, `MOVE_OUT` hoặc `DEATH`. Khi chủ hộ chuyển đi hoặc qua đời và hộ còn người cư trú, gửi `new_head_resident_id`.
+- Hộ chuyển đi nhận `move_out_date`, `reason`. Nếu có công nợ, API trả 409 kèm `data.outstanding_vnd` để BQT xác nhận lại bằng `confirmed_debt_vnd`. Khi lập thông báo lần đầu, ngày chuyển đi được tính vào số ngày cư trú.
+- Tách hộ nhận thông tin căn mới, `resident_ids`, `new_head_resident_id` và `remaining_head_resident_id` khi chủ hộ cũ chuyển sang căn mới. Công nợ và lịch sử đóng phí ở lại căn ban đầu.
 
 ## 4. Fee Management
 
@@ -110,6 +114,20 @@ migration 010 before running the US-10 server.
 | GET | /reports/debts | Outstanding and overdue fees | BQT, THU_QUY | US-12 |
 | GET | /reports/export | Export reports | BQT, THU_QUY | US-12 |
 | GET | /reports/summary | Revenue, debts and CSV from one database snapshot | BQT, THU_QUY | US-12 |
+| GET | /reports/residency | Thống kê hộ, nhân khẩu và biến động theo kỳ | BQT | US-06 |
+| GET | /reports/residency/export | Xuất báo cáo nhân khẩu dưới dạng XLSX | BQT | US-06 |
+
+### Đóng góp tự nguyện
+
+| Method | Endpoint | Description | Access | User Story |
+|---|---|---|---|---|
+| GET | /contributions/campaigns | Danh sách và thống kê từng đợt, lọc theo `from`, `to` | BQT, THU_QUY | US-19, US-21 |
+| POST | /contributions/campaigns | Tạo đợt với `name`, `start_date`, `end_date`, `partner` và `suggested_vnd` tùy chọn | BQT, THU_QUY | US-19 |
+| PUT | /contributions/campaigns/{id}/state | Đóng đợt hoặc mở lại với `open` | BQT, THU_QUY (mở lại chỉ BQT) | US-19 |
+| DELETE | /contributions/campaigns/{id} | Xóa đợt chưa có đóng góp | BQT, THU_QUY | US-19 |
+| POST | /contributions/campaigns/{id}/receipts | Ghi sổ theo `apartment_code`, `amount_vnd` và UUID `request_id` | THU_QUY | US-20 |
+| GET | /contributions/receipts/{id} | Xem biên lai để in | BQT, THU_QUY | US-20 |
+| GET | /contributions/campaigns/{id}/statistics | Số hộ đã đóng, tổng thu, trung bình, chi tiết và XLSX Base64 từ cùng bản đọc | BQT, THU_QUY | US-21 |
 
 Report endpoints require `period=YYYY-MM`, `period=YYYY-Q1` through `YYYY-Q4`,
 or `period=YYYY`. Reports group by invoice period. Amounts collected count money

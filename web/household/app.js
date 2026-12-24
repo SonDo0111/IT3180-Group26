@@ -167,12 +167,13 @@ async function vDetail(c) {
     ]);
     const rl = rs ? list(rs).filter(r => r.status === 'RESIDING') : null;
     const archived = rs ? list(rs).filter(r => r.status !== 'RESIDING') : [];
-    const acts = canEdit
-        ? `<a class="btn" href="${hh(c)}/edit">Sửa</a><a class="btn ghost" href="${hh(c)}/history">Lịch sử</a>`
-        : '';
+    const editable = canEdit && h.status === 'ACTIVE';
+    const acts = (canEdit ? `<a class="btn ghost" href="${hh(c)}/history">Lịch sử</a>` : '') +
+        (editable ? `<a class="btn" href="${hh(c)}/edit">Sửa</a><a class="btn ghost" href="${hh(c)}/move-out">Hộ chuyển đi</a>` : '') +
+        (editable && rl.length > 1 ? `<a class="btn ghost" href="${hh(c)}/split">Tách hộ</a>` : '');
     let res = '';
     if (canEdit) {
-        res = `<div class="top"><h3>Nhân khẩu</h3><div class="acts"><a class="btn sm" href="${hh(c)}/r/new">+ Thêm nhân khẩu</a><a class="btn sm ghost" href="${hh(c)}/birth">+ Khai sinh</a></div></div>`;
+        res = `<div class="top"><h3>Nhân khẩu</h3>${editable ? `<div class="acts"><a class="btn sm" href="${hh(c)}/r/new">+ Thêm nhân khẩu</a><a class="btn sm ghost" href="${hh(c)}/birth">+ Khai sinh</a></div>` : ''}</div>`;
         res += rl
             ? rl.length
                 ? `<table><thead><tr><th>Họ tên</th><th>Ngày sinh</th><th>Giới tính</th><th>Quan hệ</th><th>CCCD</th><th></th></tr></thead><tbody>${rl
@@ -186,7 +187,7 @@ async function vDetail(c) {
     }
     app.innerHTML =
         head('Hộ ' + h.apartment_code,'<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
-        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd></dl></div>` +
+        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd><dt>Trạng thái</dt><dd>${h.status === 'ACTIVE' ? 'Đang cư trú' : 'Ngừng cư trú'}</dd></dl></div>` +
         (canEdit ? `<div class="card">${res}</div>` : '') +
         (archived.length ? `<div class="card"><h3>Nhân khẩu đã chuyển đi hoặc qua đời</h3><ul>${archived.map(r =>
             `<li>${esc(r.full_name)} (${r.status === 'DECEASED' ? 'Đã mất' : 'Đã chuyển đi'}) · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Lịch sử biến động</a></li>`).join('')}</ul></div>` : '') +
@@ -205,6 +206,59 @@ async function vEdit(c) {
         await api.updateHousehold(c, b);
         toast('Đã cập nhật hộ khẩu');
         location.hash = hh(c);
+    });
+}
+
+async function vMoveOut(c) {
+    const h = await api.household(c);
+    if (h.status !== 'ACTIVE') return vDetail(c);
+    const fields = [
+        {n: 'move_out_date', l: 'Ngày chuyển đi', t: 'date', r: 1},
+        {n: 'reason', l: 'Lý do', t: 'textarea', r: 1}
+    ];
+    app.innerHTML = head('Hộ ' + c + ' chuyển đi') +
+        `<form id="fm" class="card grid">${form(fields)}${actions(hh(c))}</form>`;
+    const fm = $('#fm');
+    bind(fm, async () => {
+        const body = collect(fm, fields);
+        try {
+            await api.moveOut(c, body);
+        } catch (error) {
+            const debt = error.data?.outstanding_vnd;
+            if (error.status !== 409 || !Number.isSafeInteger(debt)) throw error;
+            if (!window.confirm(`Hộ còn nợ ${num(debt)} đ. Xác nhận vẫn ghi nhận chuyển đi?`)) {
+                fm.querySelector('button[type=submit]').disabled = false;
+                return;
+            }
+            await api.moveOut(c, {...body, confirmed_debt_vnd: debt});
+        }
+        toast('Đã ghi nhận hộ chuyển đi');
+        location.hash = hh(c);
+    });
+}
+
+async function vSplit(c) {
+    const [household, residents] = await Promise.all([api.household(c), api.residents(c)]);
+    if (household.status !== 'ACTIVE' || residents.length < 2) return vDetail(c);
+    const choices = Object.fromEntries(residents.map(r => [r.resident_id, esc(r.full_name)]));
+    const fields = [...HF.filter(f => f.n !== 'head_name'),
+        {n:'new_head_resident_id', l:'Chủ hộ mới', t:'select', o:choices, r:1},
+        {n:'remaining_head_resident_id', l:'Chủ hộ ở lại (nếu chủ hộ hiện tại chuyển đi)', t:'select', o:choices}
+    ];
+    app.innerHTML = head('Tách hộ ' + c) +
+        `<form id="fm" class="card grid">${form(fields)}<fieldset class="full"><legend>Nhân khẩu chuyển sang hộ mới</legend>${residents.map(r =>
+            `<label><input type="checkbox" name="resident_ids" value="${esc(r.resident_id)}"> ${esc(r.full_name)}</label>`
+        ).join(' ')}</fieldset>${actions(hh(c))}</form>`;
+    const fm = $('#fm');
+    bind(fm, async () => {
+        const body = collect(fm, fields);
+        body.floor = Number(body.apartment_code.slice(0,2));
+        body.resident_ids = new FormData(fm).getAll('resident_ids').map(Number);
+        body.new_head_resident_id = Number(body.new_head_resident_id);
+        if (body.remaining_head_resident_id) body.remaining_head_resident_id = Number(body.remaining_head_resident_id);
+        await api.split(c, body);
+        toast('Đã tách hộ');
+        location.hash = hh(body.apartment_code);
     });
 }
 
@@ -312,6 +366,8 @@ const R = [
     [/^\/new$/, vNew],
     [/^\/h\/([^/]+)$/, vDetail],
     [/^\/h\/([^/]+)\/edit$/, vEdit],
+    [/^\/h\/([^/]+)\/move-out$/, vMoveOut],
+    [/^\/h\/([^/]+)\/split$/, vSplit],
     [/^\/h\/([^/]+)\/history$/, vHist],
     [/^\/h\/([^/]+)\/r\/new$/, vResNew],
     [/^\/h\/([^/]+)\/birth$/, vBirth],
