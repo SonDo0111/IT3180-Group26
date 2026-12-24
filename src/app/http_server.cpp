@@ -3,10 +3,12 @@
 #include "modules/auth/infra/pg_auth_repository.hpp"
 #include "modules/fee/api/fee_routes.hpp"
 #include "modules/fee/infra/pg_fee_repository.hpp"
+#include "modules/household/api/household_routes.hpp"
 #include "modules/payment/api/invoice_routes.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 #include "modules/report/api/financial_report_routes.hpp"
 #include "modules/report/infra/pg_financial_report_repository.hpp"
+#include "modules/report/infra/invoice_payment_history_provider.hpp"
 
 #include <crow.h>
 #include <charconv>
@@ -60,7 +62,7 @@ std::string sessionToken(const crow::request& request)
     return {};
 }
 
-crow::response htmlPage(const char* path)
+crow::response webPage(const char* path, const char* mime = "text/html; charset=utf-8")
 {
     std::ifstream file(path);
     if (!file) {
@@ -69,7 +71,7 @@ crow::response htmlPage(const char* path)
     std::ostringstream content;
     content << file.rdbuf();
     crow::response response(200, content.str());
-    response.set_header("Content-Type", "text/html; charset=utf-8");
+    response.set_header("Content-Type", mime);
     response.set_header("Cache-Control", "no-store");
     return response;
 }
@@ -108,18 +110,24 @@ int main()
     FeeService fees(auth, fee_repository);
     PgInvoiceRepository invoice_repository(database_url);
     InvoiceService invoices(auth, invoice_repository);
+    InvoicePaymentHistoryProvider payment_history(invoice_repository);
     PgFinancialReportRepository report_repository(database_url);
     FinancialReportService reports(auth, report_repository);
     crow::SimpleApp app;
 
-    CROW_ROUTE(app, "/")([] { return htmlPage("web/login.html"); });
-    CROW_ROUTE(app, "/login.html")([] { return htmlPage("web/login.html"); });
-    CROW_ROUTE(app, "/fees.html")([] { return htmlPage("web/fees.html"); });
-    CROW_ROUTE(app, "/invoices.html")([] { return htmlPage("web/invoices.html"); });
-    CROW_ROUTE(app, "/reports.html")([] { return htmlPage("web/reports.html"); });
+    CROW_ROUTE(app, "/")([] { return webPage("web/login.html"); });
+    CROW_ROUTE(app, "/login.html")([] { return webPage("web/login.html"); });
+    CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
+    CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
+    CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });
+    CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
+    CROW_ROUTE(app, "/household/style.css")([] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
+    CROW_ROUTE(app, "/household/api.js")([] { return webPage("web/household/api.js", "text/javascript; charset=utf-8"); });
+    CROW_ROUTE(app, "/household/app.js")([] { return webPage("web/household/app.js", "text/javascript; charset=utf-8"); });
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
     registerFinancialReportRoutes(app, reports, sessionToken);
+    registerHouseholdRoutes(app, auth, payment_history, database_url, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
             return repository.ping() ? jsonResponse(200, "Database ready.")

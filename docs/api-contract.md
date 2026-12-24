@@ -39,6 +39,10 @@
 | POST | /residents/{id}/events | Record residency change, move-out or death | BQT | US-05, US-17 |
 | POST | /households/{code}/births | Record newborn resident | BQT | US-17 |
 
+- `GET /households` nhận `q` để tìm theo số căn hoặc tên chủ hộ không dấu, và `status` nhận `ACTIVE` hoặc `MOVED_OUT`.
+- `GET /households/{code}/residents` mặc định chỉ trả nhân khẩu đang cư trú. Thêm `include_inactive=1` để xem cả nhân khẩu đã chuyển đi hoặc qua đời.
+- `POST /residents/{id}/events` nhận `type`: `TEMPORARY_STAY`, `TEMPORARY_ABSENCE`, `MOVE_OUT` hoặc `DEATH`. Khi chủ hộ chuyển đi hoặc qua đời và hộ còn người cư trú, gửi `new_head_resident_id`.
+
 ## 4. Fee Management
 
 | Method | Endpoint | Description | Access | User Story |
