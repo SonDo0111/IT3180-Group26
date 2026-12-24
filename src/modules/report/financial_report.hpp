@@ -10,6 +10,7 @@ struct ReportPeriod {
     std::string from;
     std::string until;
 };
+std::optional<ReportPeriod> parseReportPeriod(std::string_view period);
 
 struct RevenueRow {
     std::string fee_name;

@@ -18,6 +18,7 @@ struct State {
     std::vector<std::string> history{};
     std::optional<Role> registration_role{};
     bool registration_used{false};
+    AccountContact contact{};
 };
 
 class FakeTransaction final : public IAuthTransaction {
@@ -37,6 +38,15 @@ public:
     {
         assert(working_.account.id == account_id);
         working_.account.password_hash = hash;
+    }
+    std::optional<AccountContact> findContact(std::string_view username) override
+    {
+        return username == working_.account.username ? std::optional{working_.contact} : std::nullopt;
+    }
+    void updateContact(std::string_view username, const AccountContact& contact) override
+    {
+        assert(username == working_.account.username);
+        working_.contact = contact;
     }
     std::string issueRegistrationCode(std::string_view, Role role, TimePoint) override
     {

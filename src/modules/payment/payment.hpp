@@ -6,6 +6,8 @@
 
 namespace it3180 {
 
+bool validRequestId(std::string_view id);
+
 struct Invoice {
     std::int64_t id{};
     std::string apartment_code;

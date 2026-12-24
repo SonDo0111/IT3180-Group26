@@ -11,15 +11,19 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 
 add_library(apartment_core
     src/core/types.cpp
+    src/core/xlsx.cpp
     src/modules/household/infra/in_memory_household_repository.cpp
     src/modules/household/household.cpp
+    src/modules/household/household_transitions.cpp
     src/modules/household/api/household_controller.cpp
     src/modules/report/infra/in_memory_payment_history_provider.cpp
     src/modules/report/report.cpp
     src/modules/report/api/report_controller.cpp
     src/modules/report/financial_report.cpp
+    src/modules/report/residency_report.cpp
     src/modules/fee/fee.cpp
     src/modules/payment/payment.cpp
+    src/modules/payment/contributions.cpp
 )
 
 target_include_directories(apartment_core PUBLIC
@@ -99,8 +103,12 @@ if(IT3180_BUILD_SERVER)
         src/modules/fee/api/fee_routes.cpp
         src/modules/fee/infra/pg_fee_repository.cpp
         src/modules/payment/api/invoice_routes.cpp
+        src/modules/payment/api/contribution_routes.cpp
+        src/modules/payment/infra/pg_contribution_repository.cpp
         src/modules/payment/infra/pg_invoice_repository.cpp
         src/modules/report/api/financial_report_routes.cpp
+        src/modules/report/api/residency_report_routes.cpp
+        src/modules/report/infra/pg_residency_report_repository.cpp
         src/modules/report/infra/pg_financial_report_repository.cpp
         src/modules/household/api/household_routes.cpp
         src/modules/household/infra/pg_household_repository.cpp

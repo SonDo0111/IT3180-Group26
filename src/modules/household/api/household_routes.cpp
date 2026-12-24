@@ -5,6 +5,7 @@
 #include "modules/report/api/report_controller.hpp"
 
 #include <algorithm>
+#include <limits>
 
 namespace it3180 {
 namespace {
@@ -200,6 +201,18 @@ ApiResponse<EmptyPayload> recordEvent(HouseholdController& c, std::string_view t
     return {400,false,"Loại sự kiện không hợp lệ.",std::nullopt};
 }
 
+std::optional<std::uint64_t> nonnegativeInteger(const crow::json::rvalue& value)
+{
+    if (value.t() != crow::json::type::Number || value.nt() != crow::json::num_type::Unsigned_integer) {
+        return std::nullopt;
+    }
+    try {
+        const auto number = value.u();
+        if (number <= static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max())) return number;
+    } catch (const std::out_of_range&) {}
+    return std::nullopt;
+}
+
 } // namespace
 
 void registerHouseholdRoutes(crow::SimpleApp& app, ISessionAuthorizer& auth,
@@ -245,6 +258,56 @@ void registerHouseholdRoutes(crow::SimpleApp& app, ISessionAuthorizer& auth,
     CROW_ROUTE(app,"/api/households/<string>/history")(
         [&auth,url,sessionToken](const crow::request& request,const std::string& code) {
             return withRepository(url,auth,false,[&](auto&,auto& c) { return c.handleGetHouseholdHistory(sessionToken(request),code); });
+        });
+    CROW_ROUTE(app,"/api/households/<string>/move-out").methods(crow::HTTPMethod::POST)(
+        [&auth,url,sessionToken](const crow::request& request,const std::string& code) {
+            const auto body = readBody(request);
+            if (!body) return error(400,"Yêu cầu chuyển đi không hợp lệ.");
+            std::optional<std::int64_t> confirmed;
+            if (body.has("confirmed_debt_vnd")) {
+                const auto amount = nonnegativeInteger(body["confirmed_debt_vnd"]);
+                if (!amount) return error(400,"Số tiền xác nhận không hợp lệ.");
+                confirmed = static_cast<std::int64_t>(*amount);
+            }
+            return withRepository(url,auth,true,[&](auto& repo,auto&) {
+                std::int64_t debt = -1;
+                const auto result = HouseholdTransitionService(auth,repo).moveOut(sessionToken(request),code,
+                    field(body,"move_out_date"),field(body,"reason"),confirmed,debt);
+                std::optional<Json> data;
+                if (debt >= 0) {
+                    data.emplace();
+                    (*data)["outstanding_vnd"] = debt;
+                }
+                return ApiResponse<Json>{errorCodeToHttpStatus(result.code),result.success,
+                    result.message,std::move(data)};
+            });
+        });
+    CROW_ROUTE(app,"/api/households/<string>/split").methods(crow::HTTPMethod::POST)(
+        [&auth,url,sessionToken](const crow::request& request,const std::string& code) {
+            const auto body = readBody(request);
+            if (!body || !body.has("new_head_resident_id") || !body.has("resident_ids") ||
+                body["resident_ids"].t() != crow::json::type::List) {
+                return error(400,"Vui lòng chọn nhân khẩu cần tách và chủ hộ mới.");
+            }
+            const auto head = nonnegativeInteger(body["new_head_resident_id"]);
+            std::optional<std::uint64_t> remaining_head;
+            if (body.has("remaining_head_resident_id")) {
+                remaining_head = nonnegativeInteger(body["remaining_head_resident_id"]);
+                if (!remaining_head) return error(400,"Chủ hộ ở lại không hợp lệ.");
+            }
+            if (!head) return error(400,"Chủ hộ mới không hợp lệ.");
+            HouseholdSplitInput input{householdInput(body),{},*head,remaining_head};
+            for (const auto& value : body["resident_ids"]) {
+                const auto id = nonnegativeInteger(value);
+                if (!id) return error(400,"Mã nhân khẩu không hợp lệ.");
+                input.resident_ids.push_back(*id);
+            }
+            return withRepository(url,auth,true,[&](auto& repo,auto&) {
+                const auto result = HouseholdTransitionService(auth,repo).split(sessionToken(request),code,
+                    std::move(input));
+                return ApiResponse<EmptyPayload>{errorCodeToHttpStatus(result.code,201),result.success,
+                    result.message,std::nullopt};
+            });
         });
     CROW_ROUTE(app,"/api/households/<string>/residents")(
         [&auth,url,sessionToken](const crow::request& request,const std::string& code) {

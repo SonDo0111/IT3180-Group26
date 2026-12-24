@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Đóng góp tự nguyện | BlueMoon</title>
+    <link rel="stylesheet" href="/household/style.css">
+    <style>
+        [hidden] { display: none !important; }
+        .campaign-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .tables { overflow-x: auto; }
+        @media print {
+            header, main > :not(#receipt), #print { display: none !important; }
+            #receipt { border: 0; }
+        }
+    </style>
+</head>
+<body>
+<header><h1>Đóng góp tự nguyện</h1><nav><a href="/">Màn hình chính</a></nav></header>
+<main>
+    <p role="status" id="status"></p>
+    <details class="card">
+        <summary>Tạo đợt đóng góp</summary>
+        <form id="create" class="grid">
+            <label class="fld">Tên quỹ<input name="name" maxlength="160" required></label>
+            <label class="fld">Đơn vị phối hợp<input name="partner" maxlength="160" required></label>
+            <label class="fld">Ngày bắt đầu<input name="start_date" type="date" required></label>
+            <label class="fld">Ngày kết thúc<input name="end_date" type="date" required></label>
+            <label class="fld">Mức đóng gợi ý (đồng)<input name="suggested_vnd" type="number" min="1" step="1"></label>
+            <div class="acts full"><button class="btn" type="submit">Tạo đợt</button></div>
+        </form>
+    </details>
+    <section class="card tables">
+        <h2>Các đợt đóng góp</h2>
+        <form id="filter" class="bar">
+            <label>Từ ngày <input name="from" type="date"></label>
+            <label>Đến ngày <input name="to" type="date"></label>
+            <button class="btn ghost" type="submit">Lọc</button>
+        </form>
+        <table>
+            <thead><tr><th>Tên quỹ</th><th>Thời gian</th><th>Phối hợp</th><th>Mức gợi ý</th><th>Trạng thái</th>
+                <th>Số hộ đã đóng</th><th>Tổng thu</th><th>Trung bình/hộ</th><th>Thao tác</th></tr></thead>
+            <tbody id="campaigns"></tbody>
+        </table>
+    </section>
+    <section class="card" id="collection" hidden>
+        <h2 id="collection-title"></h2>
+        <form id="collect" class="bar">
+            <label>Số căn hộ <input name="apartment_code" list="households" pattern="[0-9]{4}" required></label>
+            <datalist id="households"></datalist>
+            <label>Số tiền (đồng) <input name="amount_vnd" type="number" min="1" step="1" required></label>
+            <button class="btn" type="submit">Ghi nhận</button>
+        </form>
+    </section>
+    <section class="card tables" id="statistics" hidden>
+        <h2 id="statistics-title"></h2>
+        <p id="statistics-summary"></p>
+        <button class="btn ghost" type="button" id="export" hidden>Tải Excel</button>
+        <table id="statistics-table" hidden>
+            <thead><tr><th>STT</th><th>Họ tên chủ hộ</th><th>Số căn hộ</th><th>Số tiền</th><th>Ngày đóng</th><th>Biên lai</th></tr></thead>
+            <tbody id="receipt-list"></tbody>
+        </table>
+    </section>
+    <section class="card" id="receipt" hidden>
+        <h2>Biên lai đóng góp tự nguyện</h2>
+        <dl id="receipt-detail"></dl>
+        <button class="btn" type="button" id="print">In biên lai</button>
+    </section>
+</main>
+<script>
+    const el = id => document.getElementById(id);
+    const fmt = amount => Number(amount).toLocaleString('vi-VN') + ' đ';
+    const day = date => date.split('-').reverse().join('/');
+    const api = '/contributions';
+    const form = id => Object.fromEntries(new FormData(el(id)));
+    let role;
+    let selectedCampaign;
+    let displayedStatistics;
+    let pendingReceipt;
+    let downloadUrl;
+
+    function message(value) { el('status').textContent = value; }
+    async function request(path, method = 'GET', body) {
+        const response = await fetch('/api' + path, {
+            method,
+            headers: body ? {'Content-Type':'application/json'} : {},
+            body: body ? JSON.stringify(body) : undefined
+        });
+        if (response.status === 401) { location.href = '/'; throw new Error('Phiên đã hết hạn.'); }
+        const result = await response.json();
+        if (!response.ok) {
+            const error = new Error(result.message);
+            error.status = response.status;
+            throw error;
+        }
+        return result;
+    }
+    async function busy(button, action) {
+        button.disabled = true;
+        message('');
+        try { await action(); }
+        catch (error) { message(error.message); }
+        finally { button.disabled = false; }
+    }
+    function button(cell, name, action) {
+        const control = document.createElement('button');
+        control.type = 'button';
+        control.className = 'btn ghost sm';
+        control.textContent = name;
+        control.onclick = () => busy(control,action);
+        cell.append(control);
+    }
+    function textCells(row, values) {
+        for (const value of values) row.insertCell().textContent = value;
+    }
+    async function showCampaigns() {
+        const query = '?' + new URLSearchParams(form('filter'));
+        const {data} = await request(api + '/campaigns' + query);
+        const table = el('campaigns');
+        table.replaceChildren();
+        for (const campaign of data) {
+            const row = table.insertRow();
+            textCells(row,[campaign.name,day(campaign.start_date) + ' – ' + day(campaign.end_date),
+                campaign.partner,campaign.suggested_vnd ? fmt(campaign.suggested_vnd) : '—',
+                campaign.open ? 'Đang mở' : 'Đã đóng',campaign.households,fmt(campaign.total_vnd),fmt(campaign.average_vnd)]);
+            const actions = row.insertCell();
+            actions.className = 'campaign-actions';
+            button(actions,'Thống kê', () => showStatistics(campaign));
+            if (role === 'THU_QUY' && campaign.open) button(actions,'Ghi nhận', () => startCollection(campaign));
+            if (campaign.open || role === 'BQT') button(actions,campaign.open ? 'Đóng đợt' : 'Mở lại',async () => {
+                const result = await request(api + '/campaigns/' + campaign.id + '/state','PUT',{open:!campaign.open});
+                if (selectedCampaign?.id === campaign.id) el('collection').hidden = true;
+                await showCampaigns();
+                message(result.message);
+            });
+            button(actions,'Xóa',async () => {
+                if (!confirm('Xóa đợt đóng góp ' + campaign.name + '?')) return;
+                const result = await request(api + '/campaigns/' + campaign.id,'DELETE');
+                if (displayedStatistics?.id === campaign.id) el('statistics').hidden = true;
+                if (selectedCampaign?.id === campaign.id) el('collection').hidden = true;
+                await showCampaigns();
+                message(result.message);
+            });
+        }
+        if (!data.length) {
+            const cell = table.insertRow().insertCell();
+            cell.colSpan = 9;
+            cell.textContent = 'Không có đợt đóng góp trong khoảng ngày đã chọn.';
+        }
+    }
+    async function startCollection(campaign) {
+        let households = [];
+        try { households = (await request('/households?status=ACTIVE')).data; }
+        catch (error) { if (error.status !== 404) throw error; }
+        const options = el('households');
+        options.replaceChildren();
+        for (const house of households) {
+            const option = document.createElement('option');
+            option.value = house.apartment_code;
+            option.label = house.head_name;
+            options.append(option);
+        }
+        if (selectedCampaign?.id !== campaign.id) pendingReceipt = null;
+        selectedCampaign = campaign;
+        el('collect').reset();
+        el('collection-title').textContent = 'Ghi nhận đóng góp · ' + campaign.name;
+        el('collection').hidden = false;
+        el('collect').elements.apartment_code.focus();
+    }
+    async function showStatistics(campaign) {
+        const result = await request(api + '/campaigns/' + campaign.id + '/statistics');
+        displayedStatistics = campaign;
+        const data = result.data;
+        el('statistics-title').textContent = 'Thống kê · ' + campaign.name;
+        el('statistics-summary').textContent = data.households
+            ? `Số hộ đã đóng: ${data.households} · Tổng thu: ${fmt(data.total_vnd)} · Trung bình mỗi hộ: ${fmt(data.average_vnd)}`
+            : result.message;
+        const table = el('receipt-list');
+        table.replaceChildren();
+        data.receipts.forEach((receipt,index) => {
+            const row = table.insertRow();
+            textCells(row,[index+1,receipt.head_name,receipt.apartment_code,fmt(receipt.amount_vnd),day(receipt.date)]);
+            button(row.insertCell(),'Xem',async () => {
+                const latest = await request(api + '/receipts/' + receipt.id);
+                showReceipt(latest.data);
+            });
+        });
+        el('statistics-table').hidden = !data.receipts.length;
+        el('export').hidden = !data.xlsx_base64;
+        el('export').dataset.xlsx = data.xlsx_base64 || '';
+        el('statistics').hidden = false;
+    }
+    function showReceipt(receipt) {
+        const detail = el('receipt-detail');
+        detail.replaceChildren();
+        for (const [label,value] of Object.entries({
+            'Số biên lai': receipt.id,
+            'Hộ đóng góp': receipt.apartment_code + ' · ' + receipt.head_name,
+            'Tên quỹ': receipt.campaign_name,
+            'Số tiền': fmt(receipt.amount_vnd),
+            'Ngày đóng': day(receipt.date),
+            'Người ghi nhận': receipt.recorded_by
+        })) {
+            const term = document.createElement('dt');
+            const description = document.createElement('dd');
+            term.textContent = label;
+            description.textContent = value;
+            detail.append(term,description);
+        }
+        el('receipt').hidden = false;
+        el('receipt').scrollIntoView({block:'nearest'});
+    }
+    el('export').onclick = () => {
+        const bytes = Uint8Array.from(atob(el('export').dataset.xlsx), c => c.charCodeAt(0));
+        if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+        downloadUrl = URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+        const link = document.createElement('a');
+        link.href = downloadUrl;
+        link.download = 'thong-ke-dong-gop.xlsx';
+        link.click();
+    };
+    el('print').onclick = () => print();
+    el('filter').onsubmit = event => {
+        event.preventDefault();
+        busy(event.submitter,showCampaigns);
+    };
+    el('create').onsubmit = event => {
+        event.preventDefault();
+        busy(event.submitter,async () => {
+            const payload = form('create');
+            if (payload.suggested_vnd) payload.suggested_vnd = Number(payload.suggested_vnd);
+            else delete payload.suggested_vnd;
+            const result = await request(api + '/campaigns','POST',payload);
+            el('create').reset();
+            await showCampaigns();
+            message(result.message);
+        });
+    };
+    el('collect').onsubmit = event => {
+        event.preventDefault();
+        busy(event.submitter,async () => {
+            const campaign = selectedCampaign;
+            const payload = form('collect');
+            payload.amount_vnd = Number(payload.amount_vnd);
+            if (!Number.isSafeInteger(payload.amount_vnd) || payload.amount_vnd <= 0) {
+                throw new Error('Số tiền phải là số nguyên dương hợp lệ.');
+            }
+            const key = [campaign.id,payload.apartment_code,payload.amount_vnd].join(':');
+            if (pendingReceipt?.key !== key) pendingReceipt = {key,id:crypto.randomUUID()};
+            payload.request_id = pendingReceipt.id;
+            const result = await request(api + '/campaigns/' + campaign.id + '/receipts','POST',payload);
+            pendingReceipt = null;
+            el('collect').reset();
+            showReceipt(result.data);
+            await showCampaigns();
+            if (displayedStatistics?.id === campaign.id) await showStatistics(campaign);
+            message(result.message);
+        });
+    };
+    (async () => {
+        try {
+            role = (await request('/auth/me')).data.role;
+            await showCampaigns();
+        } catch (error) { message(error.message); }
+    })();
+</script>
+</body>
+</html>

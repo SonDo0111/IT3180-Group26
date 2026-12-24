@@ -5,8 +5,12 @@
 #include "modules/fee/infra/pg_fee_repository.hpp"
 #include "modules/household/api/household_routes.hpp"
 #include "modules/payment/api/invoice_routes.hpp"
+#include "modules/payment/api/contribution_routes.hpp"
+#include "modules/payment/infra/pg_contribution_repository.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 #include "modules/report/api/financial_report_routes.hpp"
+#include "modules/report/api/residency_report_routes.hpp"
+#include "modules/report/infra/pg_residency_report_repository.hpp"
 #include "modules/report/infra/pg_financial_report_repository.hpp"
 #include "modules/report/infra/invoice_payment_history_provider.hpp"
 
@@ -116,6 +120,32 @@ std::optional<Role> registrationRole(const crow::json::rvalue& body)
     return std::nullopt;
 }
 
+crow::response profileResponse(AuthService& auth, std::string_view token,
+                               std::optional<AccountContact> update = std::nullopt)
+{
+    try {
+        std::optional<AccountProfile> profile;
+        const auto result = auth.profile(token, std::move(update), profile);
+        if (!result.success) {
+            return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
+        }
+        crow::json::wvalue body;
+        body["success"] = true;
+        body["message"] = result.message;
+        body["data"]["username"] = profile->username;
+        body["data"]["role"] = profile->role == Role::BQT ? "BQT" : "THU_QUY";
+        body["data"]["full_name"] = profile->contact.full_name;
+        body["data"]["phone"] = profile->contact.phone;
+        body["data"]["email"] = profile->contact.email;
+        crow::response response(200, body.dump());
+        response.set_header("Content-Type", "application/json; charset=utf-8");
+        response.set_header("Cache-Control", "no-store");
+        return response;
+    } catch (const std::exception&) {
+        return serverError();
+    }
+}
+
 } // namespace
 
 int main()
@@ -146,6 +176,10 @@ int main()
     InvoicePaymentHistoryProvider payment_history(invoice_repository);
     PgFinancialReportRepository report_repository(database_url);
     FinancialReportService reports(auth, report_repository);
+    PgContributionRepository contribution_repository(database_url);
+    ContributionService contributions(auth,contribution_repository);
+    PgResidencyReportRepository residency_repository(database_url);
+    ResidencyReportService residency(auth,residency_repository);
     crow::SimpleApp app;
 
     CROW_ROUTE(app, "/")([] { return webPage("web/login.html"); });
@@ -153,13 +187,17 @@ int main()
     CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
     CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });
+    CROW_ROUTE(app, "/contributions.html")([] { return webPage("web/contributions.html"); });
+    CROW_ROUTE(app, "/residency-report.html")([] { return webPage("web/residency-report.html"); });
     CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
     CROW_ROUTE(app, "/household/style.css")([] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
     CROW_ROUTE(app, "/household/api.js")([] { return webPage("web/household/api.js", "text/javascript; charset=utf-8"); });
     CROW_ROUTE(app, "/household/app.js")([] { return webPage("web/household/app.js", "text/javascript; charset=utf-8"); });
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
+    registerContributionRoutes(app, contributions, sessionToken);
     registerFinancialReportRoutes(app, reports, sessionToken);
+    registerResidencyReportRoutes(app, residency, sessionToken);
     registerHouseholdRoutes(app, auth, payment_history, database_url, sessionToken);
     CROW_ROUTE(app, "/api/health")([&repository] {
         try {
@@ -218,6 +256,21 @@ int main()
             return serverError();
         }
     });
+
+    CROW_ROUTE(app, "/api/auth/profile")([&auth](const crow::request& request) {
+        return profileResponse(auth, sessionToken(request));
+    });
+    CROW_ROUTE(app, "/api/auth/profile").methods(crow::HTTPMethod::PUT)(
+        [&auth](const crow::request& request) {
+            const auto body = readAuthJson(request);
+            if (!body || body.size() != 3 || !hasText(body, "full_name") ||
+                !hasText(body, "phone") || !hasText(body, "email")) {
+                return jsonResponse(400, "Chỉ gửi họ tên, số điện thoại và email.");
+            }
+            return profileResponse(auth, sessionToken(request), AccountContact{
+                std::string{body["full_name"].s()}, std::string{body["phone"].s()},
+                std::string{body["email"].s()}});
+        });
 
     CROW_ROUTE(app, "/api/auth/register").methods(crow::HTTPMethod::POST)(
         [&auth](const crow::request& request) {
