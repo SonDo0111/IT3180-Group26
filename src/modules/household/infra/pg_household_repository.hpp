@@ -1,13 +1,13 @@
 #pragma once
 
-#include "modules/household/domain/household_repository.hpp"
+#include "modules/household/household_transitions.hpp"
 
 #include <pqxx/pqxx>
 
 namespace it3180 {
 
 // Một request nghiệp vụ dùng một transaction. Route chỉ commit nếu service trả thành công.
-class PgHouseholdRepository final : public IHouseholdRepository {
+class PgHouseholdRepository final : public IHouseholdTransitionRepository {
 public:
     explicit PgHouseholdRepository(const std::string& database_url, bool writing);
     void commit();
@@ -34,6 +34,11 @@ public:
     std::vector<TemporaryResidencyRecord> findAllTemporaryResidencies() const override;
     std::uint64_t addResidentLifecycleEvent(ResidentLifecycleEventRecord event) override;
     std::vector<ResidentLifecycleEventRecord> findResidentLifecycleEventsByResident(std::uint64_t id) const override;
+    std::int64_t outstandingDebt(std::string_view apartment) const override;
+    void endOccupancy(std::string_view apartment, std::string_view date) override;
+    void transferResident(std::uint64_t id, std::string_view apartment, std::string_view relation) override;
+    void recordTransfer(std::uint64_t id, std::string_view source, std::string_view target,
+                        std::string_view date, std::string_view actor) override;
 
 private:
     pqxx::connection connection_;

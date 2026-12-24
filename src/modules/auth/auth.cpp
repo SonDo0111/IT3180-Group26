@@ -1,5 +1,7 @@
 #include "modules/auth/auth.hpp"
 
+#include <regex>
+
 namespace it3180 {
 namespace {
 
@@ -284,6 +286,58 @@ Result AuthService::issueRegistrationCode(std::string_view token, Role role, std
     tx->touchSession(token, now);
     tx->commit();
     return Result::ok("Đã cấp mã đăng ký.");
+}
+
+Result AuthService::profile(std::string_view token, std::optional<AccountContact> update,
+                            std::optional<AccountProfile>& output, TimePoint now)
+{
+    output.reset();
+    if (!validToken(token)) {
+        return unauthorized();
+    }
+    auto tx = repository_.begin();
+    const auto session = tx->findSession(token);
+    if (!session || session->status != "ACTIVE" ||
+        session->account_status != AccountStatus::kActive) {
+        return unauthorized();
+    }
+    if (isExpired(*session, now)) {
+        tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    const auto& username = session->info.username;
+    auto contact = tx->findContact(username);
+    if (!contact) {
+        return unauthorized();
+    }
+    if (update) {
+        update->full_name = trimCopy(update->full_name);
+        update->phone = trimCopy(update->phone);
+        update->email = trimCopy(update->email);
+        if (update->full_name.empty() || update->full_name.size() > 120 ||
+            update->full_name.find('\0') != std::string::npos) {
+            return Result::fail("Họ tên là bắt buộc và tối đa 120 byte.");
+        }
+        if (!update->phone.empty() &&
+            (update->phone.size() != 10 || update->phone.front() != '0' || !isAllDigits(update->phone))) {
+            return Result::fail("Số điện thoại phải có 10 chữ số và bắt đầu bằng 0.");
+        }
+        static const std::regex email_format(
+            R"([A-Za-z0-9_+%'-]+(?:\.[A-Za-z0-9_+%'-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,})");
+        if (!update->email.empty() &&
+            (update->email.size() > 254 || update->email.find('@') > 64 ||
+             !std::regex_match(update->email, email_format))) {
+            return Result::fail("Email không đúng định dạng.");
+        }
+        // Lấy danh tính từ phiên làm việc, chỉ lưu các trường liên hệ được phép sửa.
+        tx->updateContact(username, *update);
+        contact = std::move(update);
+    }
+    tx->touchSession(token, now);
+    tx->commit();
+    output = AccountProfile{username, session->info.role, std::move(*contact)};
+    return Result::ok(update ? "Đã lưu thông tin cá nhân." : "Đã tải thông tin cá nhân.");
 }
 
 std::optional<SessionInfo> AuthService::getSessionInfo(std::string_view token) const

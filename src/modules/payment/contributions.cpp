@@ -1,0 +1,100 @@
+#include "modules/payment/contributions.hpp"
+
+#include "modules/payment/payment.hpp"
+
+namespace it3180 {
+
+Result ContributionService::access(std::string_view token, Permission permission) const
+{
+    return auth_.authorizeAction(token,permission,std::chrono::system_clock::now());
+}
+
+Result ContributionService::list(std::string_view token, std::string_view from, std::string_view to,
+                                 std::vector<ContributionCampaign>& campaigns) const
+{
+    const auto allowed = access(token,Permission::ViewReport);
+    if (!allowed.success) return allowed;
+    if ((!from.empty() && !parseIsoDate(from)) || (!to.empty() && !parseIsoDate(to)) ||
+        (!from.empty() && !to.empty() && to < from)) {
+        return Result::fail("Khoảng ngày xem thống kê không hợp lệ.");
+    }
+    campaigns = repository_.list(from,to);
+    return Result::ok();
+}
+
+Result ContributionService::create(std::string_view token, ContributionCampaignInput input,
+                                   std::int64_t& id)
+{
+    const auto allowed = access(token,Permission::ManageFee);
+    if (!allowed.success) return allowed;
+    const auto session = auth_.getSessionInfo(token);
+    if (!session) return Result::fail("Phiên đã hết hạn.",ErrorCode::kUnauthorized);
+    input.name = trimCopy(input.name);
+    input.partner = trimCopy(input.partner);
+    if (input.name.empty() || input.partner.empty() || input.name.size() > 160 ||
+        input.partner.size() > 160 || input.name.find('\0') != std::string::npos ||
+        input.partner.find('\0') != std::string::npos) {
+        return Result::fail("Nhập tên quỹ và đơn vị phối hợp, tối đa 160 byte mỗi trường.");
+    }
+    if (!parseIsoDate(input.start_date) || !parseIsoDate(input.end_date) || input.end_date < input.start_date) {
+        return Result::fail("Ngày bắt đầu và ngày kết thúc không hợp lệ.");
+    }
+    if (input.suggested_vnd && *input.suggested_vnd <= 0) {
+        return Result::fail("Mức đóng gợi ý phải là số nguyên dương.");
+    }
+    id = repository_.create(input,session->username);
+    if (id == 0) return Result::fail("Đã có đợt cùng tên trong khoảng thời gian này.",ErrorCode::kConflict);
+    return Result::ok("Đã tạo đợt đóng góp.");
+}
+
+Result ContributionService::setOpen(std::string_view token, std::int64_t id, bool open)
+{
+    const auto allowed = access(token,open ? Permission::ManageHousehold : Permission::ManageFee);
+    return allowed.success ? repository_.setOpen(id,open) : allowed;
+}
+
+Result ContributionService::remove(std::string_view token, std::int64_t id)
+{
+    const auto allowed = access(token,Permission::ManageFee);
+    return allowed.success ? repository_.remove(id) : allowed;
+}
+
+Result ContributionService::record(std::string_view token, std::int64_t campaign,
+                                   ContributionRequest input, ContributionReceipt& receipt)
+{
+    const auto allowed = access(token,Permission::ManagePayment);
+    if (!allowed.success) return allowed;
+    const auto session = auth_.getSessionInfo(token);
+    if (!session) return Result::fail("Phiên đã hết hạn.",ErrorCode::kUnauthorized);
+    if (session->role != Role::ThuQuy) return Result::fail("Chỉ Thủ quỹ được thu tiền.",ErrorCode::kForbidden);
+    input.apartment = trimCopy(input.apartment);
+    if (input.apartment.size() != 4 || !isAllDigits(input.apartment) ||
+        input.amount_vnd <= 0 || !validRequestId(input.request_id)) {
+        return Result::fail("Nhập số căn, số tiền nguyên dương và mã yêu cầu hợp lệ.");
+    }
+    return repository_.record(campaign,input,session->username,receipt);
+}
+
+Result ContributionService::findReceipt(std::string_view token, std::int64_t id,
+                                        ContributionReceipt& receipt) const
+{
+    const auto allowed = access(token,Permission::ViewReport);
+    if (!allowed.success) return allowed;
+    auto found = repository_.findReceipt(id);
+    if (!found) return Result::fail("Không tìm thấy biên lai đóng góp.",ErrorCode::kNotFound);
+    receipt = std::move(*found);
+    return Result::ok();
+}
+
+Result ContributionService::receipts(std::string_view token, std::int64_t campaign,
+                                     std::vector<ContributionReceipt>& rows) const
+{
+    const auto allowed = access(token,Permission::ViewReport);
+    if (!allowed.success) return allowed;
+    auto found = repository_.receipts(campaign);
+    if (!found) return Result::fail("Không tìm thấy đợt đóng góp.",ErrorCode::kNotFound);
+    rows = std::move(*found);
+    return Result::ok(rows.empty() ? "Chưa có đóng góp trong đợt này." : "Đã tải thống kê đóng góp.");
+}
+
+} // namespace it3180
