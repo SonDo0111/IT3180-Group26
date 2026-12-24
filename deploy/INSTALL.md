@@ -1,153 +1,163 @@
+# Deployment Guide
 
-# Installation Guide — IT3180 Group 26
+## 1. Quickstart
 
-## 1. Prerequisites
-
-- Git
-- Docker and Docker Compose
-- C++20, C++17 compatible compiler
-- CMake >= 3.20
-- Make or Ninja
-- clang-format
-- libpqxx (PostgreSQL C++ driver)
-
-Windows users can use WSL2 with Ubuntu.
-
-## 2. Clone Repository
+### Linux (Ubuntu / Debian / Fedora / Arch)
 
 ```bash
 git clone https://github.com/SonDo0111/IT3180-Group26.git
 cd IT3180-Group26
+./deploy/scripts/deploy.sh up
+./deploy/scripts/deploy.sh seed
 ```
 
-## 3. Environment Configuration
+Open `http://localhost:8080/login.html`.
 
-Create a local environment configuration file:
+### Windows 10 / 11 (PowerShell + WSL2 + Docker Desktop)
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\deploy\scripts\deploy.ps1 up
+.\deploy\scripts\deploy.ps1 seed
+```
+
+Open `http://localhost:8080/login.html`.
+
+Requirements on Windows: WSL2 (`Ubuntu`) and Docker Desktop with **Settings → Resources → WSL Integration** enabled. When online, `deploy.ps1` installs missing components via `wsl --install -d Ubuntu` and `winget`.
+
+Disable automatic package installation with `AUTO_INSTALL=0` (Linux) or `-NoAutoInstall` (Windows).
+
+## 2. Script Commands
+
+| Command   | Action                                                                                                                                  |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `setup`   | Check and install missing build/runtime dependencies.                                                                                   |
+| `up`      | Run `setup`, create `.env`, start PostgreSQL 17, apply migrations `001..013`, build and start `apartment_server`, verify `/api/health`. |
+| `seed`    | Load `db/seed/seed.sql` (resets demo accounts and sessions).                                                                            |
+| `migrate` | Apply migrations up and print schema version (`13`).                                                                                    |
+| `build`   | Configure and build CMake targets (`-DIT3180_BUILD_SERVER=ON`).                                                                         |
+| `test`    | Run CTest unit suites and HTTP integration scripts.                                                                                     |
+| `status`  | Print container status, migration version, and `/api/health`.                                                                           |
+| `down`    | Stop `apartment_server` and Docker Compose containers (keeps `pg_data`).                                                                |
+| `reset`   | Stop services, delete `pg_data`, recreate PostgreSQL, migrate, and seed.                                                                |
+
+Overrides:
+
+```bash
+BLUEMOON_PORT=9090 BUILD_TYPE=Debug AUTO_INSTALL=0 ./deploy/scripts/deploy.sh up
+```
+
+```powershell
+.\deploy\scripts\deploy.ps1 up -Port 9090 -BuildType Debug -NoAutoInstall
+```
+
+## 3. Manual Setup (Linux / WSL2)
+
+Install packages (Ubuntu/Debian):
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  build-essential cmake git pkg-config \
+  libpq-dev libcrypt-dev libasio-dev curl python3 postgresql-client
+```
+
+Create `.env`:
 
 ```bash
 cp .env.example .env
 ```
 
-Default PostgreSQL configuration:
-
-| Parameter | Value |
-|-----------|-------|
-| Host | localhost |
-| Port | 5432 |
-| Database | apartment_db |
-| Username | app_user |
-| Password | dev_only_secret |
-
-These credentials are for development and testing only.
-Do not commit the .env file or real credentials.
-
-## 4. Start PostgreSQL
+Start PostgreSQL 17 and apply migrations `001..013`:
 
 ```bash
 docker compose up -d postgres
-docker compose ps
-```
-
-Wait until the PostgreSQL service is healthy.
-
-## 5. Run Database Migrations
-
-```bash
 docker compose --profile tools run --rm migrate up
-```
-
-Check the current migration version:
-
-```bash
 docker compose --profile tools run --rm migrate version
 ```
 
-The initial database schema contains:
-
-- accounts
-- sessions
-- login_history
-
-## 6. Seed Test Data
-
-WARNING: The account seed resets all accounts, sessions
-and login history. Run it only on a disposable local
-development/test database.
-
-Copy the seed scripts into the PostgreSQL container:
+Load seed data (disposable local DB only):
 
 ```bash
 docker compose cp db/seed postgres:/tmp/bluemoon-seed
+docker compose exec -T postgres bash -c \
+  "cd /tmp/bluemoon-seed && psql -U app_user -d apartment_db -v ON_ERROR_STOP=1 -f seed.sql"
 ```
 
-Execute the seed scripts:
+Build and run `apartment_server` from the repository root:
 
 ```bash
-docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U app_user -d apartment_db -f /tmp/bluemoon-seed/seed.sql
+cmake -B build-server -S . -DCMAKE_BUILD_TYPE=Release -DIT3180_BUILD_SERVER=ON
+cmake --build build-server -j$(nproc)
+set -a && source .env && set +a
+./build-server/apartment_server
 ```
 
-## 7. Verify Database
-
-Connect to PostgreSQL:
+Verify health:
 
 ```bash
-docker compose exec postgres psql -U app_user -d apartment_db
+curl -i http://127.0.0.1:8080/api/health
 ```
 
-List tables:
+## 4. Environment Variables
 
-```sql
-\dt
-```
+| Variable            | Default                                                                           |
+| ------------------- | --------------------------------------------------------------------------------- |
+| `POSTGRES_HOST`     | `localhost`                                                                       |
+| `POSTGRES_PORT`     | `5432`                                                                            |
+| `POSTGRES_DB`       | `apartment_db`                                                                    |
+| `POSTGRES_USER`     | `app_user`                                                                        |
+| `POSTGRES_PASSWORD` | `dev_only_secret`                                                                 |
+| `DATABASE_URL`      | `postgres://app_user:dev_only_secret@localhost:5432/apartment_db?sslmode=disable` |
+| `BLUEMOON_PORT`     | `8080`                                                                            |
 
-Check sample accounts:
+## 5. Web Routes & Sample Accounts
 
-```sql
-SELECT id, username, role, status FROM accounts;
-```
+### Routes (`http://localhost:8080`)
 
-Exit PostgreSQL:
+| Path                     | Scope                                                        | Roles                   |
+| ------------------------ | ------------------------------------------------------------ | ----------------------- |
+| `/login.html`            | Auth, password change, profile, registration codes           | All / `BQT`             |
+| `/household/index.html`  | Households, residents, temporary residency, lifecycle, split | `BQT` (read: `THU_QUY`) |
+| `/fees.html`             | Fee catalog, unit prices, price history                      | `BQT`, `THU_QUY`        |
+| `/invoices.html`         | Monthly invoices, payments, credit balance, receipt void     | `THU_QUY` (view: `BQT`) |
+| `/contributions.html`    | Voluntary campaigns, receipts, Excel export                  | `BQT`, `THU_QUY`        |
+| `/reports.html`          | Revenue, overdue debt, payment lookup, CSV export            | `BQT`, `THU_QUY`        |
+| `/residency-report.html` | Residency statistics, Excel export                           | `BQT`                   |
 
-```sql
-\q
-```
+### Sample Accounts (`db/seed/001_seed_accounts.sql`)
 
-## 8. Sample Accounts
+| Username        | Password       | Role      | Status     |
+| --------------- | -------------- | --------- | ---------- |
+| `admin`         | `Admin@123`    | `BQT`     | `ACTIVE`   |
+| `thuquy01`      | `Thuquy@123`   | `THU_QUY` | `ACTIVE`   |
+| `user_disabled` | `Password@123` | `THU_QUY` | `DISABLED` |
+| `user_locked`   | `Password@123` | `THU_QUY` | `LOCKED`   |
+| `user_expired`  | `Password@123` | `THU_QUY` | `LOCKED`   |
+| `user_attempts` | `Password@123` | `THU_QUY` | `ACTIVE`   |
 
-| Username | Password | Role | Status |
-|----------|----------|------|--------|
-| admin | Admin@123 | BQT | ACTIVE |
-| thuquy01 | Thuquy@123 | THU_QUY | ACTIVE |
-| user_disabled | Password@123 | THU_QUY | DISABLED |
-| user_locked | Password@123 | THU_QUY | LOCKED |
-| user_expired | Password@123 | THU_QUY | LOCKED |
-| user_attempts | Password@123 | THU_QUY | ACTIVE |
-
-Lockout and failed-attempt test states are relative to
-the time when the seed is executed.
-
-## 9. Build and Run Application
-
-Pending implementation of CMake build configuration
-and application entry point.
-
-Refer to README.md and docs/architecture.md.
-
-## 10. Stop Database
+## 6. Tests & Backup
 
 ```bash
-docker compose down
+# Offline unit tests
+cmake -B build -S . -DCMAKE_BUILD_TYPE=Debug
+cmake --build build -j$(nproc)
+ctest --test-dir build --output-on-failure
+
+# Full unit + HTTP integration tests
+./deploy/scripts/deploy.sh test
+
+# Backup
+docker compose exec -T postgres pg_dump -U app_user -d apartment_db > backup_$(date +%Y%m%d_%H%M%S).sql
+
+# Restore
+docker compose exec -T postgres psql -U app_user -d apartment_db -v ON_ERROR_STOP=1 < backup_YYYYMMDD_HHMMSS.sql
 ```
 
-Database data is preserved in the Docker volume.
+## 7. Troubleshooting
 
-## 11. Troubleshooting
-
-- Ensure Docker is running.
-- Check whether port 5432 is already in use.
-- Verify the environment configuration in .env.
-- Check PostgreSQL logs:
-
-```bash
-docker compose logs postgres
-```
+- **Port `5432` in use:** Update `POSTGRES_PORT` and `DATABASE_URL` in `.env`.
+- **Port `8080` in use:** Set `BLUEMOON_PORT=8081` (Linux) or `-Port 8081` (Windows).
+- **Web routes return 404:** Start `apartment_server` from the repository root.
+- **Docker permission denied:** Run `sudo usermod -aG docker "$USER"` and start a new shell.
+- **Logs:** Inspect `.apartment_server.log` and `docker compose logs postgres`.
