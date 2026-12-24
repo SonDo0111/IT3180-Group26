@@ -1,0 +1,52 @@
+@startuml
+title Luồng Nghiệp Vụ (US-03, US-17, US-18): Biến Động Nhân Khẩu, Chuyển Đi & Tách Hộ
+!include ../style.iuml
+skinparam linestyle ortho
+
+start
+:BQT thao tác trên **web/household/index.html**;
+:Xác thực phiên & quyền **BQT** qua **ISessionAuthorizer**;
+
+if (Có quyền BQT?) then (Không)
+  :Trả lỗi HTTP 401 / 403; <<#FEE2E2>>
+  stop
+else (Có)
+endif
+
+if (Loại biến động?) then (Khai sinh / Chuyển đi / Qua đời - US-17)
+  if (Loại sự kiện?) then (Khai sinh - BIRTH)
+    :Kiểm tra ngày sinh <= hôm nay\nvà hộ đang **ACTIVE**;
+    :Thêm nhân khẩu mới (CCCD = null)\nvà ghi **resident_lifecycle_events (BIRTH)**;
+    :Hoàn tất (HTTP 201); <<#DCFCE7>>
+    stop
+  else (Chuyển đi / Qua đời - MOVE_OUT / DEATH)
+    if (Nhân khẩu là Chủ hộ hiện tại?) then (Có)
+      if (Còn nhân khẩu RESIDING khác\nvà đã chọn new_head_resident_id hợp lệ?) then (Không)
+        :Từ chối: yêu cầu chỉ định Chủ hộ mới (HTTP 400); <<#FEE2E2>>
+        stop
+      else (Có)
+        :Chuyển vai trò Chủ hộ cho **new_head_resident_id**\nvà cập nhật **households.head_name**;
+      endif
+    else (Không)
+    endif
+    :Cập nhật trạng thái nhân khẩu (**MOVED_OUT** / **DECEASED**)\nvà ghi **resident_lifecycle_events**;
+    :Hoàn tất (HTTP 201); <<#DCFCE7>>
+    stop
+  endif
+
+elseif (Hộ chuyển đi - US-18)
+  :Kiểm tra **move_out_date >= move_in_date**\nvà công nợ chưa thanh toán;
+  :Cập nhật **households.status = MOVED_OUT**, **move_out_date**;
+  :Chuyển nhân khẩu đang cư trú sang **MOVED_OUT**\nvà ghi **household_change_logs**;
+  :Hoàn tất (HTTP 200); <<#DCFCE7>>
+  stop
+
+else (Tách hộ - US-18)
+  :Kiểm tra căn hộ đích **target_apartment** hợp lệ\nvà danh sách nhân khẩu tách không làm trống Chủ hộ nguồn;
+  :Tạo hộ mới **target_apartment** trong **households**;
+  :Cập nhật **residents.apartment_code**\nvà ghi lịch sử vào **resident_household_transfers**;
+  :Giữ nguyên **apartment_code** lịch sử trên\n**temporary_residency_records** (Trigger DB 012);
+  :Hoàn tất tách hộ (HTTP 201); <<#DCFCE7>>
+  stop
+endif
+@enduml

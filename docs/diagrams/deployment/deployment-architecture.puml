@@ -1,0 +1,42 @@
+@startuml
+title Sơ Đồ Triển Khai Hệ Thống (Crow HTTP + Docker PostgreSQL 17)
+!include ../style.iuml
+
+node "Client Workstation\n(Trình duyệt Web)" as Client {
+  artifact "Browser\n(Chrome / Firefox / Edge)" as Browser
+}
+
+node "Application Host (Linux / WSL2)" as Host {
+  node "Native C++20 Process\n(CMake Build — IT3180_BUILD_SERVER=ON)" as AppProc {
+    component "apartment_server\n(Crow HTTP v1.2.1.2 + libpqxx 7.10.5)" as Server
+    folder "web/ Static Files" as WebDir
+    file ".env (DB_CONNECTION_STRING)" as EnvFile
+  }
+
+  node "Docker Engine (docker-compose.yaml)" as Docker {
+    node "Container: apartment_postgres\n(postgres:17-alpine)" as PgCont {
+      database "apartment_db\n(18 tables + unaccent + btree_gist)" as DB
+    }
+    storage "Docker Volume:\npg_data" as Vol
+    node "Container (profile: tools)\n(migrate/migrate:v4.20.1)" as MigCont {
+      artifact "db/migrations/001..013" as Migs
+    }
+  }
+
+  artifact "deploy/scripts/deploy.sh\n(Up / Migrate / Seed / Build / Healthcheck)" as DeployScript
+}
+
+cloud "GitHub Actions CI\n(.github/workflows/ci.yml)" as CI {
+  component "Job 1: C++20 Build & CTest\n(Ubuntu + CMake + 6 Unit Suites)" as CIBuild
+  component "Job 2: DB Migration & Seed Check\n(up -> down -> up + seed x2)" as CIDB
+}
+
+Browser --> Server : HTTP/JSON & Static HTML\n(Port 8080)
+Server ..> WebDir : serves HTML/CSS/JS
+Server ..> EnvFile : reads config
+Server --> DB : TCP PostgreSQL Wire Protocol\n(127.0.0.1:5432)
+PgCont --> Vol : persists data
+MigCont --> DB : applies SQL DDL\n(Docker network)
+DeployScript ..> Docker : orchestrates postgres & migrate
+DeployScript ..> Server : builds, launches & checks /api/health
+@enduml

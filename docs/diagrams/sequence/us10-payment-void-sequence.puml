@@ -1,0 +1,44 @@
+@startuml
+title Biểu Đồ Tuần Tự (US-10): Ghi Nhận Thanh Toán & Hủy Biên Lai Nguyên Tử
+!include ../style.iuml
+
+actor "Thủ quỹ" as TQ
+participant "web/invoices.html" as UI
+participant "invoice_routes.cpp" as Route
+participant "AuthService" as Auth
+participant "InvoiceService" as Svc
+participant "PgInvoiceRepository" as Repo
+database "PostgreSQL 17" as DB
+
+== Luồng 1: Ghi nhận thanh toán (Idempotent + Dư ứng trước) ==
+TQ -> UI : Nhập số tiền nộp & bấm Thu tiền
+UI -> Route : POST /api/invoices/{id}/payments\n(Header: Bearer token, body: {amount_vnd, request_id})
+Route -> Auth : authorizeAction(token, RecordPayments, now)
+Auth --> Route : Result::ok (THU_QUY)
+Route -> Svc : recordPayment(token, invoice_id, request)
+Svc -> Repo : recordPayment(invoice_id, request, actor, now)
+Repo -> DB : BEGIN (pqxx::work)
+Repo -> DB : SELECT * FROM invoice_balances WHERE id = $1
+Repo -> DB : INSERT INTO receipts (invoice_id, request_id, amount_vnd, applied_vnd, ...)\nON CONFLICT (invoice_id, request_id) DO NOTHING
+opt Nộp thừa (excess_vnd > 0)
+  Repo -> DB : UPDATE households SET credit_balance_vnd = credit_balance_vnd + excess_vnd
+end
+Repo -> DB : COMMIT
+Repo --> Svc : PaymentOutcome (receipt + updated balance)
+Svc --> Route : Result::ok
+Route --> UI : 201 Created {receipt, payment_status, credit_balance_vnd}
+
+== Luồng 2: Hủy biên lai (Void Receipt — giữ bản ghi kiểm toán) ==
+TQ -> UI : Nhập lý do hủy & bấm Hủy biên lai
+UI -> Route : POST /api/receipts/{id}/void {reason}
+Route -> Auth : authorizeAction(token, RecordPayments, now)
+Auth --> Route : Result::ok
+Route -> Svc : voidReceipt(token, receipt_id, reason)
+Svc -> Repo : voidReceipt(receipt_id, actor, reason, now)
+Repo -> DB : BEGIN (pqxx::work)
+Repo -> DB : UPDATE receipts SET voided_by=$1, voided_at=$2, void_reason=$3\nWHERE id=$4 AND voided_at IS NULL
+Repo -> DB : UPDATE households SET credit_balance_vnd = credit_balance_vnd - excess_vnd
+Repo -> DB : COMMIT
+Repo --> Svc : ReceiptDetail
+Route --> UI : 200 OK {receipt (voided), updated invoice_balances}
+@enduml

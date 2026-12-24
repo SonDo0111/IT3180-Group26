@@ -1,0 +1,86 @@
+@startuml
+title Sơ Đồ Thành Phần Hệ Thống (Modular Monolith — C++20 / PostgreSQL 17)
+!include ../style.iuml
+
+package "Web Frontend (Static Assets — web/)" {
+  [login.html\n(Auth & Profile)] as WLogin
+  [household/\n(index.html, app.js, api.js)] as WHouse
+  [fees.html\n(Fee Catalog)] as WFee
+  [invoices.html\n(Billing & Receipts)] as WInv
+  [contributions.html\n(Voluntary Funds)] as WCont
+  [reports.html &\nresidency-report.html] as WRep
+}
+
+package "C++20 Application Server (target: apartment_server)" {
+  component "Crow HTTP Server\n(src/app/http_server.cpp\n48 REST API + 7 Web Pages)" as Crow
+
+  package "API Route Adapters" {
+    [auth routes] as RAuth
+    [household_routes &\nHouseholdController] as RHouse
+    [fee_routes] as RFee
+    [invoice_routes &\ncontribution_routes] as RPay
+    [financial_report_routes &\nresidency_report_routes] as RRep
+  }
+
+  package "Core & Domain Services (target: apartment_core)" {
+    [AuthService\n(ISessionAuthorizer)] as SAuth
+    [HouseholdService &\nHouseholdTransitionService] as SHouse
+    [FeeService] as SFee
+    [InvoiceService &\nContributionService] as SPay
+    [ReportService,\nFinancialReportService,\nResidencyReportService] as SRep
+    [Core Types & XLSX Writer\n(types.cpp, xlsx.cpp)] as Core
+  }
+
+  package "Infrastructure Layer (libpqxx + libcrypt)" {
+    [PgAuthRepository &\nBcryptHasher] as IAuth
+    [PgHouseholdRepository /\nInMemoryHouseholdRepository] as IHouse
+    [PgFeeRepository] as IFee
+    [PgInvoiceRepository &\nPgContributionRepository] as IPay
+    [PgFinancialReportRepository &\nPgResidencyReportRepository] as IRep
+  }
+}
+
+database "PostgreSQL 17\n(18 Tables + invoice_balances View\nMigrations 001..013)" as PG
+
+WLogin --> Crow : HTTP / JSON
+WHouse --> Crow
+WFee --> Crow
+WInv --> Crow
+WCont --> Crow
+WRep --> Crow
+
+Crow --> RAuth
+Crow --> RHouse
+Crow --> RFee
+Crow --> RPay
+Crow --> RRep
+
+RAuth --> SAuth
+RHouse --> SHouse
+RFee --> SFee
+RPay --> SPay
+RRep --> SRep
+
+SHouse --> SAuth : ISessionAuthorizer
+SFee --> SAuth
+SPay --> SAuth
+SRep --> SAuth
+
+SAuth --> Core
+SHouse --> Core
+SFee --> Core
+SPay --> Core
+SRep --> Core
+
+SAuth --> IAuth
+SHouse --> IHouse
+SFee --> IFee
+SPay --> IPay
+SRep --> IRep
+
+IAuth --> PG : libpqxx (SQL)
+IHouse --> PG
+IFee --> PG
+IPay --> PG
+IRep --> PG
+@enduml

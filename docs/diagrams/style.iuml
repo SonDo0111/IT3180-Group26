@@ -1,0 +1,70 @@
+!theme plain
+skinparam dpi 200
+skinparam ActivityStartColor #6C757D
+skinparam ActivityEndColor #6C757D
+skinparam StateStartColor #6C757D
+skinparam StateEndColor #6C757D
+
+<style>
+root {
+  BackgroundColor transparent
+  FontName JetBrains Mono
+  FontSize 13
+}
+classDiagram {
+  class { BackgroundColor #F1F3F5
+          LineColor #ADB5BD
+          FontColor #212529
+          RoundCorner 10
+          Shadowing 0 }
+  arrow { LineColor #6C757D
+          LineThickness 1.2
+          FontColor #6C757D }
+}
+sequenceDiagram {
+  participant { BackgroundColor #F1F3F5
+                LineColor #ADB5BD
+                FontColor #212529
+                RoundCorner 10
+                Shadowing 0 }
+  actor { LineColor #6C757D
+          FontColor #6C757D }
+  lifeLine { LineColor #ADB5BD }
+  arrow { LineColor #6C757D
+          FontColor #6C757D }
+}
+usecaseDiagram {
+  usecase { BackgroundColor #F1F3F5
+            LineColor #ADB5BD
+            FontColor #212529
+            Shadowing 0 }
+  actor { LineColor #6C757D
+          FontColor #6C757D }
+  rectangle { BackgroundColor transparent
+              LineColor #ADB5BD
+              FontColor #6C757D }
+  arrow { LineColor #6C757D
+          FontColor #6C757D }
+}
+stateDiagram {
+  state { BackgroundColor #F1F3F5
+          LineColor #ADB5BD
+          FontColor #212529
+          RoundCorner 10
+          Shadowing 0 }
+  arrow { LineColor #6C757D
+          FontColor #6C757D }
+}
+activityDiagram {
+  activity { BackgroundColor #F1F3F5
+             LineColor #ADB5BD
+             FontColor #212529
+             RoundCorner 10
+             Shadowing 0 }
+  diamond { BackgroundColor #F1F3F5
+            LineColor #ADB5BD
+            FontColor #212529 }
+  arrow { LineColor #6C757D
+          FontColor #6C757D }
+}
+</style>

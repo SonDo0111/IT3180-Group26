@@ -1,0 +1,145 @@
+@startuml
+title Sơ Đồ Lớp Miền Nghiệp Vụ (C++20 — src/modules/)
+!include ../style.iuml
+skinparam classAttributeIconSize 0
+left to right direction
+
+package "src/core" {
+  interface ISessionAuthorizer {
+    +authorizeAction(token, permission, now): Result
+    +getSessionInfo(token): optional<SessionInfo>
+  }
+  class Result {
+    +success: bool
+    +error_code: ErrorCode
+    +message: string
+  }
+  class SessionInfo {
+    +account_id: int64_t
+    +username: string
+    +role: Role
+  }
+}
+
+package "modules/auth" {
+  class AuthService {
+    +login(username, password, now): LoginResult
+    +logout(token, now): Result
+    +changePassword(...): Result
+    +registerAccount(req, now): Result
+    +issueRegistrationCode(...): Result
+    +getProfile(token): AccountProfile
+    +updateProfile(token, contact): Result
+  }
+  interface IAuthRepository {
+    +begin(): unique_ptr<IAuthTransaction>
+  }
+  interface IPasswordHasher {
+    +hash(password): string
+    +verify(password, hash): bool
+  }
+  class PgAuthRepository
+  class BcryptHasher
+}
+
+package "modules/household" {
+  class HouseholdService {
+    +createHousehold(...)
+    +updateHousehold(...)
+    +addResident(...)
+    +recordTemporaryResidency(...)
+    +recordNewbornBirth(...)
+    +recordResidentMoveOut(...)
+    +recordResidentDeath(...)
+  }
+  class HouseholdTransitionService {
+    +recordHouseholdMoveOut(...)
+    +splitHousehold(...)
+  }
+  class HouseholdController
+  interface IHouseholdRepository
+  interface IHouseholdTransitionRepository
+  class PgHouseholdRepository
+  class InMemoryHouseholdRepository
+}
+
+package "modules/fee" {
+  class FeeService {
+    +listFees(...)
+    +createFee(...)
+    +updateFee(...)
+    +setFeeActive(...)
+    +getPriceHistory(...)
+  }
+  interface IFeeRepository
+  class PgFeeRepository
+}
+
+package "modules/payment" {
+  class InvoiceService {
+    +generateInvoices(...)
+    +recordPayment(...)
+    +voidReceipt(...)
+  }
+  class ContributionService {
+    +createCampaign(...)
+    +setCampaignState(...)
+    +recordContribution(...)
+    +getCampaignStatistics(...)
+  }
+  interface InvoiceRepository
+  interface ContributionRepository
+  class PgInvoiceRepository
+  class PgContributionRepository
+}
+
+package "modules/report" {
+  class ReportService
+  class ReportController
+  class FinancialReportService
+  class ResidencyReportService
+  interface IPaymentHistoryProvider
+  interface IFinancialReportRepository
+  interface IResidencyReportRepository
+  class InvoicePaymentHistoryProvider
+  class InMemoryPaymentHistoryProvider
+  class PgFinancialReportRepository
+  class PgResidencyReportRepository
+}
+
+AuthService ..|> ISessionAuthorizer
+AuthService --> IAuthRepository
+AuthService --> IPasswordHasher
+PgAuthRepository ..|> IAuthRepository
+BcryptHasher ..|> IPasswordHasher
+
+HouseholdController --> HouseholdService
+HouseholdService --> ISessionAuthorizer
+HouseholdService --> IHouseholdRepository
+HouseholdTransitionService --> ISessionAuthorizer
+HouseholdTransitionService --> IHouseholdTransitionRepository
+IHouseholdTransitionRepository --|> IHouseholdRepository
+PgHouseholdRepository ..|> IHouseholdTransitionRepository
+InMemoryHouseholdRepository ..|> IHouseholdRepository
+
+FeeService --> ISessionAuthorizer
+FeeService --> IFeeRepository
+PgFeeRepository ..|> IFeeRepository
+
+InvoiceService --> ISessionAuthorizer
+InvoiceService --> InvoiceRepository
+PgInvoiceRepository ..|> InvoiceRepository
+ContributionService --> ISessionAuthorizer
+ContributionService --> ContributionRepository
+PgContributionRepository ..|> ContributionRepository
+
+ReportController --> ReportService
+ReportService --> IHouseholdRepository
+ReportService --> IPaymentHistoryProvider
+InvoicePaymentHistoryProvider ..|> IPaymentHistoryProvider
+InMemoryPaymentHistoryProvider ..|> IPaymentHistoryProvider
+FinancialReportService --> IFinancialReportRepository
+PgFinancialReportRepository ..|> IFinancialReportRepository
+ResidencyReportService --> IResidencyReportRepository
+PgResidencyReportRepository ..|> IResidencyReportRepository
+@enduml

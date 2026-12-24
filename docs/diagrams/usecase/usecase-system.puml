@@ -1,0 +1,72 @@
+@startuml
+title Sơ Đồ Use Case Tổng Quan — Chung cư BlueMoon
+!include ../style.iuml
+left to right direction
+
+actor "Ban Quản trị\n(BQT)" as BQT
+actor "Thủ quỹ\n(THU_QUY)" as TQ
+actor "Cơ quan chức năng\n(Nhận báo cáo)" as GOV
+
+rectangle "Hệ thống Quản lý & Thu phí Chung cư BlueMoon (19/21 US)" {
+  package "EPIC-01: Xác thực & Tài khoản" {
+    usecase "US-01: Đăng nhập / Đăng xuất\n& Kiểm soát phiên" as US01
+    usecase "US-02: Đổi mật khẩu cá nhân" as US02
+    usecase "US-15: Cấp mã & Đăng ký tài khoản" as US15
+    usecase "US-16: Xem & cập nhật hồ sơ cá nhân" as US16
+  }
+
+  package "EPIC-02: Hộ gia đình & Nhân khẩu" {
+    usecase "US-03: Quản lý hồ sơ hộ gia đình" as US03
+    usecase "US-04: Quản lý nhân khẩu trong hộ" as US04
+    usecase "US-05: Ghi nhận tạm trú / tạm vắng" as US05
+    usecase "US-17: Khai sinh / Chuyển đi / Qua đời" as US17
+    usecase "US-18: Hộ chuyển đi & Tách hộ" as US18
+  }
+
+  package "EPIC-03 & 04: Khoản thu, Hóa đơn & Đóng góp" {
+    usecase "US-07/08: Danh mục khoản thu\n& Lịch sử đơn giá" as US0708
+    usecase "US-09: Lập thông báo phí theo kỳ\n(tính proration)" as US09
+    usecase "US-10: Thu tiền, Dư ứng trước\n& Hủy biên lai" as US10
+    usecase "US-19..21: Đợt đóng góp tự nguyện\n& Thống kê Excel" as US1921
+  }
+
+  package "EPIC-05: Tra cứu & Báo cáo" {
+    usecase "US-11: Tra cứu hộ dân &\nLịch sử đóng phí" as US11
+    usecase "US-12: Thống kê thu, công nợ\n& Xuất CSV" as US12
+    usecase "US-06: Báo cáo nhân khẩu\n& Xuất Excel" as US06
+  }
+}
+
+BQT --> US01
+BQT --> US02
+BQT --> US15
+BQT --> US16
+BQT --> US03
+BQT --> US04
+BQT --> US05
+BQT --> US17
+BQT --> US18
+BQT --> US0708
+BQT --> US1921
+BQT --> US11
+BQT --> US12
+BQT --> US06
+
+TQ --> US01
+TQ --> US02
+TQ --> US15
+TQ --> US16
+TQ --> US0708
+TQ --> US09
+TQ --> US10
+TQ --> US1921
+TQ --> US11
+TQ --> US12
+
+US06 --> GOV : File báo cáo XLSX
+
+note bottom
+  Phạm vi v1.0: 19/21 US (US-01..12, US-15..21).
+  v2.0 Backlog: US-13 (Phí gửi xe), US-14 (Thu hộ điện/nước/internet).
+end note
+@enduml
