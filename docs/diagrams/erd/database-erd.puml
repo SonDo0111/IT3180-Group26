@@ -1,0 +1,250 @@
+@startuml
+title Sơ Đồ Thực Thể Quan Hệ (PostgreSQL 17 — Migrations 001–013, 18 Bảng)
+!include ../style.iuml
+hide circle
+skinparam linetype ortho
+
+package "1. Xác thực & Phiên (001, 002, 003, 007, 011)" {
+  entity "accounts" as accounts {
+    * id : BIGINT <<PK>>
+    --
+    * username : VARCHAR(64) <<UQ lower>>
+    * password_hash : TEXT
+    * role : VARCHAR(32) [BQT|THU_QUY]
+    * status : VARCHAR(32) [ACTIVE|LOCKED|DISABLED]
+    * failed_attempt_count : SMALLINT
+    first_failed_attempt_at : TIMESTAMPTZ
+    locked_until : TIMESTAMPTZ
+    full_name : VARCHAR(120)
+    phone : VARCHAR(10)
+    email : VARCHAR(254)
+    * version : INTEGER
+  }
+
+  entity "sessions" as sessions {
+    * id : UUID <<PK>>
+    --
+    * account_id : BIGINT <<FK>>
+    * status : VARCHAR(20)
+    * started_at : TIMESTAMPTZ
+    * last_activity_at : TIMESTAMPTZ
+    ended_at : TIMESTAMPTZ
+  }
+
+  entity "login_history" as login_history {
+    * id : BIGINT <<PK>>
+    --
+    account_id : BIGINT <<FK>>
+    * attempted_username : VARCHAR(64)
+    * occurred_at : TIMESTAMPTZ
+    * result : VARCHAR(40)
+    source_info : VARCHAR(255)
+  }
+
+  entity "registration_codes" as registration_codes {
+    * code_hash : BYTEA(32) <<PK>>
+    --
+    * role : VARCHAR(32)
+    * issued_by : BIGINT <<FK>>
+    * issued_at : TIMESTAMPTZ
+    used_at : TIMESTAMPTZ
+  }
+}
+
+package "2. Hộ gia đình & Nhân khẩu (004, 005, 006, 012)" {
+  entity "households" as households {
+    * apartment_code : CHAR(4) <<PK>>
+    --
+    * floor : SMALLINT [6..30]
+    * area_m2 : NUMERIC(8,2)
+    * head_name : VARCHAR(128)
+    * phone_number : VARCHAR(20)
+    * move_in_date : DATE
+    move_out_date : DATE
+    * status : VARCHAR(20) [ACTIVE|MOVED_OUT]
+    * credit_balance_vnd : BIGINT
+  }
+
+  entity "household_change_logs" as household_change_logs {
+    * id : BIGINT <<PK>>
+    --
+    * apartment_code : CHAR(4) <<FK>>
+    changed_by_account_id : BIGINT <<FK>>
+    * old_area_m2 : NUMERIC(8,2)
+    * new_area_m2 : NUMERIC(8,2)
+    * summary : TEXT
+    * changed_at : TIMESTAMPTZ
+  }
+
+  entity "residents" as residents {
+    * id : BIGINT <<PK>>
+    --
+    * apartment_code : CHAR(4) <<FK>>
+    * full_name : VARCHAR(128)
+    * birth_date : DATE
+    * gender : VARCHAR(16)
+    * relation_to_head : VARCHAR(32)
+    cccd : CHAR(12) <<UQ partial>>
+    * status : VARCHAR(20) [RESIDING|MOVED_OUT|DECEASED]
+  }
+
+  entity "temporary_residency_records" as temp_res {
+    * id : BIGINT <<PK>>
+    --
+    * resident_id : BIGINT <<FK>>
+    * apartment_code : CHAR(4) <<FK>>
+    * record_type : VARCHAR(24)
+    * start_date : DATE
+    * end_date : DATE
+    * reason : TEXT
+    permanent_address : TEXT
+    destination_address : TEXT
+  }
+
+  entity "resident_lifecycle_events" as lifecycle {
+    * id : BIGINT <<PK>>
+    --
+    * resident_id : BIGINT <<FK>>
+    * apartment_code : CHAR(4) <<FK>>
+    * event_type : VARCHAR(24) [BIRTH|MOVE_OUT|DEATH]
+    * event_date : DATE
+    destination_address : TEXT
+    * recorded_by : VARCHAR(64)
+  }
+
+  entity "resident_household_transfers" as transfers {
+    * id : BIGINT <<PK>>
+    --
+    * resident_id : BIGINT <<FK>>
+    * source_apartment : CHAR(4) <<FK>>
+    * target_apartment : CHAR(4) <<FK>>
+    * transfer_date : DATE
+    * recorded_by : VARCHAR(64)
+  }
+}
+
+package "3. Khoản thu, Hóa đơn & Thanh toán (008, 009, 010)" {
+  entity "fee_items" as fee_items {
+    * id : BIGINT <<PK>>
+    --
+    * name : TEXT
+    * name_key : TEXT <<UQ>>
+    * kind : TEXT [SERVICE|MANAGEMENT|OTHER]
+    * category : TEXT [MANDATORY|VOLUNTARY]
+    * cycle : TEXT [MONTHLY|CAMPAIGN]
+    * calculation : TEXT [AREA|VEHICLE|FIXED]
+    * unit_price_vnd : BIGINT
+    * active : BOOLEAN
+  }
+
+  entity "fee_price_history" as fee_price_history {
+    * id : BIGINT <<PK>>
+    --
+    * fee_id : BIGINT <<FK>>
+    * old_unit_price_vnd : BIGINT
+    * new_unit_price_vnd : BIGINT
+    * effective_at : TIMESTAMPTZ
+    * changed_by : TEXT
+  }
+
+  entity "invoices" as invoices {
+    * id : BIGINT <<PK>>
+    --
+    * apartment_code : CHAR(4) <<FK>>
+    * period_start : DATE <<UQ w/ apt>>
+    * due_date : DATE
+    * area_m2_at_issue : NUMERIC(8,2)
+    * occupied_days : SMALLINT
+    * period_days : SMALLINT
+    * total_vnd : BIGINT
+    * issued_by : TEXT
+  }
+
+  entity "invoice_lines" as invoice_lines {
+    * invoice_id : BIGINT <<PK, FK>>
+    * fee_id : BIGINT <<PK, FK>>
+    --
+    * fee_name : TEXT
+    * calculation : TEXT
+    * unit_price_vnd : BIGINT
+    * amount_vnd : BIGINT
+  }
+
+  entity "receipts" as receipts {
+    * id : BIGINT <<PK>>
+    --
+    * invoice_id : BIGINT <<FK>>
+    * request_id : UUID <<UQ w/ inv>>
+    * amount_vnd : BIGINT
+    * applied_vnd : BIGINT
+    * excess_vnd : BIGINT <<GENERATED>>
+    * recorded_by : TEXT
+    voided_by : TEXT
+    voided_at : TIMESTAMPTZ
+    void_reason : TEXT
+  }
+
+  entity "invoice_credit_applications" as credit_apps {
+    * id : BIGINT <<PK>>
+    --
+    * invoice_id : BIGINT <<FK>>
+    receipt_id : BIGINT <<FK>>
+    * amount_vnd : BIGINT
+  }
+}
+
+package "4. Đóng góp tự nguyện (013)" {
+  entity "contribution_campaigns" as campaigns {
+    * id : BIGINT <<PK>>
+    --
+    * name : VARCHAR(160)
+    * start_date : DATE
+    * end_date : DATE
+    suggested_vnd : BIGINT
+    * partner : VARCHAR(160)
+    * state : VARCHAR(12) [AUTO|CLOSED|REOPENED]
+    * created_by : VARCHAR(64)
+  }
+
+  entity "contribution_receipts" as contrib_receipts {
+    * id : BIGINT <<PK>>
+    --
+    * campaign_id : BIGINT <<FK>>
+    * apartment_code : CHAR(4) <<FK>>
+    * head_name : VARCHAR(128)
+    * amount_vnd : BIGINT
+    * recorded_by : VARCHAR(64)
+    * request_id : UUID <<UQ>>
+  }
+}
+
+accounts ||--o{ sessions : "has"
+accounts |o--o{ login_history : "logs"
+accounts ||--o{ registration_codes : "issues"
+accounts |o--o{ household_change_logs : "edits"
+
+households ||--o{ household_change_logs : "tracks"
+households ||--o{ residents : "contains"
+households ||--o{ temp_res : "snapshot_apt"
+households ||--o{ lifecycle : "records"
+households ||--o{ transfers : "source/target"
+residents ||--o{ temp_res : "declares"
+residents ||--o{ lifecycle : "events"
+residents ||--o{ transfers : "transfers"
+
+fee_items ||--o{ fee_price_history : "history"
+households ||--o{ invoices : "billed"
+invoices ||--|{ invoice_lines : "lines"
+fee_items ||--o{ invoice_lines : "snapshot"
+invoices ||--o{ receipts : "paid by"
+invoices ||--o{ credit_apps : "credits"
+receipts |o--o{ credit_apps : "source"
+
+campaigns ||--o{ contrib_receipts : "receives"
+households ||--o{ contrib_receipts : "donates"
+
+note bottom
+  View SQL (migration 010): invoice_balances tổng hợp paid_vnd, credit_vnd, outstanding_vnd & payment_status (PAID/PARTIAL/UNPAID).
+  Trigger (migration 012): trg_temporary_residency_apartment tự động chụp apartment_code khi thêm bản ghi tạm trú/tạm vắng.
+end note
+@enduml

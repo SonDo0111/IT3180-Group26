@@ -1,0 +1,50 @@
+@startuml
+title Biểu Đồ Tuần Tự (US-01): Đăng Nhập & Kiểm Tra Phiên Làm Việc
+!include ../style.iuml
+
+actor "Người dùng\n(BQT / Thủ quỹ)" as User
+participant "web/login.html" as UI
+participant "Crow HTTP\n(http_server.cpp)" as HTTP
+participant "AuthService" as Svc
+participant "BcryptHasher" as Hash
+participant "PgAuthRepository\n(IAuthTransaction)" as Repo
+database "PostgreSQL 17" as DB
+
+User -> UI : Nhập username, password & bấm Đăng nhập
+UI -> HTTP : POST /api/auth/login {username, password}
+HTTP -> Svc : login(username, password, now)
+Svc -> Repo : begin() [pqxx::work]
+Repo -> DB : BEGIN
+
+Svc -> Repo : findAccount(trimmed_username)
+Repo -> DB : SELECT * FROM accounts WHERE LOWER(username)=...
+DB --> Repo : AuthAccount (hoặc null)
+
+alt Không tìm thấy tài khoản
+  Svc -> Hash : verify(password, kDummyHash) [chống timing attack]
+  Svc -> Repo : appendLoginHistory(null, name, "FAILED_INVALID_CREDENTIALS")
+  Svc -> Repo : commit()
+  Svc --> HTTP : LoginResult(401)
+  HTTP --> UI : 401 Unauthorized
+else Tài khoản ACTIVE / Hết hạn khóa
+  Svc -> Hash : verify(password, account.password_hash)
+  Hash --> Svc : bool matched
+  alt Mật khẩu đúng
+    Svc -> Repo : updateAccount(failed_attempt_count=0, locked_until=null)
+    Svc -> Repo : createSession(account.id, now)
+    Repo -> DB : INSERT INTO sessions (...) RETURNING id
+    Svc -> Repo : appendLoginHistory(account.id, name, "SUCCESS")
+    Svc -> Repo : commit()
+    Repo -> DB : COMMIT
+    Svc --> HTTP : LoginResult(200, session_token, SessionInfo)
+    HTTP --> UI : 200 OK {token, role, username}
+    UI --> User : Chuyển vào màn hình làm việc
+  else Mật khẩu sai
+    Svc -> Repo : updateAccount(failed_attempt_count + 1)
+    Svc -> Repo : appendLoginHistory(account.id, name, "FAILED_INVALID_CREDENTIALS")
+    Svc -> Repo : commit()
+    Svc --> HTTP : LoginResult(401)
+    HTTP --> UI : 401 Unauthorized
+  end
+end
+@enduml

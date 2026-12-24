@@ -1,0 +1,61 @@
+@startuml
+title Luồng Nghiệp Vụ (US-09 & US-10): Lập Thông Báo Phí, Thu Tiền & Hủy Biên Lai
+!include ../style.iuml
+skinparam linestyle ortho
+
+start
+:Thủ quỹ gửi yêu cầu trên **invoices.html**;
+:Kiểm tra phiên đăng nhập & quyền **THU_QUY**;
+
+if (Phiên hợp lệ và có quyền THU_QUY?) then (Không)
+  :Trả về HTTP 401 / 403; <<#FEE2E2>>
+  stop
+else (Có)
+endif
+
+if (Loại thao tác?) then (Lập thông báo phí - US-09)
+  :Chọn kỳ thu (**YYYY-MM**);
+  :Lấy danh sách hộ **ACTIVE** trong kỳ\nvà các khoản thu bắt buộc đang kích hoạt;
+  :Tính **occupied_days / period_days** (proration)\ncho hộ chuyển đến giữa tháng;
+  :Chụp **area_m2_at_issue** & **unit_price_vnd**\nvào bảng **invoices** & **invoice_lines**;
+  :Tự động khấu trừ **credit_balance_vnd** (nếu có)\nvào **invoice_credit_applications**;
+  :Trả danh sách hóa đơn vừa lập + số hộ đã lập trước đó; <<#DCFCE7>>
+  stop
+
+elseif (Ghi nhận thanh toán - US-10)
+  :Nhận **invoice_id**, **amount_vnd**, **request_id (UUID)**;
+  if (amount_vnd <= 0 hoặc hóa đơn không tồn tại?) then (Có)
+    :Trả lỗi HTTP 400 / 404; <<#FEE2E2>>
+    stop
+  else (Không)
+  endif
+  :Mở transaction PostgreSQL (**pqxx::work**);
+  if (Trùng (invoice_id, request_id)?) then (Có - Idempotent)
+    :Trả lại biên lai đã tạo trước đó; <<#DCFCE7>>
+    stop
+  else (Không)
+  endif
+  :Tính **outstanding_vnd** từ view **invoice_balances**;
+  :applied_vnd = min(amount_vnd, outstanding_vnd)\nexcess_vnd = amount_vnd - applied_vnd;
+  :Lưu bảng **receipts**;
+  if (excess_vnd > 0?) then (Có - Nộp thừa)
+    :Cộng **excess_vnd** vào **households.credit_balance_vnd**;
+  else (Không)
+  endif
+  :Commit transaction & cấp biên lai (HTTP 201); <<#DCFCE7>>
+  stop
+
+else (Hủy biên lai - Void Receipt)
+  :Nhận **receipt_id** & **void_reason** (bắt buộc);
+  if (void_reason rỗng hoặc biên lai đã bị hủy?) then (Có)
+    :Trả lỗi HTTP 400 / 409; <<#FEE2E2>>
+    stop
+  else (Không)
+  endif
+  :Mở transaction (**pqxx::work**);
+  :Cập nhật **voided_by**, **voided_at**, **void_reason**\n(giữ nguyên bản ghi gốc để kiểm toán);
+  :Hoàn trừ **excess_vnd** khỏi **credit_balance_vnd**\nvà cập nhật lại số dư qua view **invoice_balances**;
+  :Commit transaction & trả kết quả (HTTP 200); <<#DCFCE7>>
+  stop
+endif
+@enduml

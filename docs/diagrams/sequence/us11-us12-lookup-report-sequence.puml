@@ -1,0 +1,39 @@
+@startuml
+title Biểu Đồ Tuần Tự (US-06, US-11, US-12): Tra Cứu Hộ Dân & Xuất Báo Cáo CSV/XLSX
+!include ../style.iuml
+
+actor "BQT / Thủ quỹ" as User
+participant "web/reports.html &\nresidency-report.html" as UI
+participant "financial_report_routes &\nresidency_report_routes" as Route
+participant "AuthService" as Auth
+participant "FinancialReportService /\nResidencyReportService" as Svc
+participant "Pg*ReportRepository" as Repo
+participant "core/xlsx.cpp" as XLSX
+database "PostgreSQL 17" as DB
+
+== Luồng 1: Thống kê doanh thu, công nợ & xuất CSV (US-12) ==
+User -> UI : Chọn kỳ báo cáo (tháng / quý / năm) & bấm Xuất CSV
+UI -> Route : GET /api/reports/export?period=... (Bearer token)
+Route -> Auth : authorizeAction(token, ViewReports, now)
+Auth --> Route : Result::ok (BQT hoặc THU_QUY)
+Route -> Svc : buildReport(period)
+Svc -> Repo : loadRevenueAndDebts(period)
+Repo -> DB : SELECT từ invoices, invoice_balances, receipts, households
+DB --> Repo : RevenueRow[], DebtRow[]
+Repo --> Svc : FinancialReport
+Svc --> Route : CSV bytes (UTF-8 BOM, khớp bảng thống kê)
+Route --> UI : 200 OK (Content-Type: text/csv)
+
+== Luồng 2: Báo cáo nhân khẩu cơ quan chức năng & xuất Excel (US-06) ==
+User -> UI : Chọn khoảng thời gian & bấm Xuất Excel (.xlsx)
+UI -> Route : GET /api/reports/residency/export?from=...&to=...
+Route -> Auth : authorizeAction(token, ManageHouseholds, now)
+Auth --> Route : Result::ok (chỉ BQT)
+Route -> Svc : buildResidencyReport(from, to)
+Svc -> Repo : queryResidencyEntriesAndChanges(from, to)
+Repo -> DB : SELECT từ households, residents, temporary_residency_records,\nresident_lifecycle_events, resident_household_transfers
+DB --> Repo : ResidencyReport
+Svc -> XLSX : renderWorkbook(sheets)
+XLSX --> Route : Binary .xlsx (OOXML ZIP)
+Route --> UI : 200 OK (application/vnd.openxmlformats-officedocument.spreadsheetml.sheet)
+@enduml

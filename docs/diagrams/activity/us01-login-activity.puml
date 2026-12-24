@@ -1,0 +1,67 @@
+@startuml
+title Luồng Nghiệp Vụ (US-01): Đăng Nhập Hệ Thống (Login Flow)
+!include ../style.iuml
+skinparam linestyle ortho
+
+start
+:Người dùng nhập **username**, **password**\nvà bấm **Đăng nhập**;
+
+:Chuẩn hóa **username** (cắt khoảng trắng đầu/cuối)\n<i>(Giữ nguyên password)</i>;
+
+if (username hoặc password rỗng\nhoặc vượt độ dài tối đa?) then (Có)
+  :Hiển thị thông báo yêu cầu\nnhập đầy đủ và hợp lệ; <<#FEE2E2>>
+  note right
+    Lỗi nhập liệu sơ cấp (HTTP 400)
+  end note
+  stop
+else (Không)
+endif
+
+:Tra cứu **Account** theo username\n(không phân biệt chữ hoa/thường);
+
+if (Tìm thấy Account?) then (Không)
+  :Ghi **LoginHistory**\n(account = null, result = FAILED_INVALID_CREDENTIALS);
+  :Hiển thị lỗi chung:\n"Tên đăng nhập hoặc mật khẩu không chính xác"; <<#FEE2E2>>
+  stop
+else (Có)
+endif
+
+if (account.status == DISABLED?) then (Có)
+  :Ghi **LoginHistory**\n(account, result = FAILED_ACCOUNT_DISABLED);
+  :Từ chối đăng nhập (HTTP 401); <<#FEE2E2>>
+  stop
+else (Không)
+endif
+
+if (account.status == LOCKED?) then (Có)
+  if (now < account.locked_until?) then (Có - Vẫn đang khóa)
+    :Ghi **LoginHistory**\n(account, result = FAILED_ACCOUNT_LOCKED);
+    :Giữ nguyên **locked_until**\nTrả HTTP 423 & thông báo mốc mở khóa; <<#FEE2E2>>
+    stop
+  else (Không - Đã hết hạn khóa)
+    :<b>Lazy Unlock:</b>\nChuyển status = ACTIVE\nReset failed_attempt_count = 0,\nlocked_until = null;
+  endif
+else (Không)
+endif
+
+if (failed_attempt_count >= 5?) then (Có - Lần thứ 6)
+  :Khóa tài khoản:\nstatus = LOCKED\nlocked_until = now + 15m;
+  :Ghi **LoginHistory**\n(account, result = FAILED_ACCOUNT_LOCKED);
+  :Thông báo tài khoản bị khóa 15 phút (HTTP 423); <<#FEE2E2>>
+  stop
+else (Chưa đạt ngưỡng)
+endif
+
+if (Đối chiếu mật khẩu với **password_hash** (bcrypt) khớp?) then (Đúng)
+  :Reset failed_attempt_count = 0,\nlocked_until = null;
+  :Tạo **Session** mới (UUID)\n(status = ACTIVE, idle timeout = 30m);
+  :Ghi **LoginHistory**\n(account, result = SUCCESS);
+  :Chuyển hướng vào màn hình chính\ntheo vai trò (**BQT** hoặc **THU_QUY**); <<#DCFCE7>>
+  stop
+else (Sai)
+  :Tăng bộ đếm: failed_attempt_count += 1;
+  :Ghi **LoginHistory**\n(account, result = FAILED_INVALID_CREDENTIALS);
+  :Hiển thị lỗi chung (HTTP 401):\n"Tên đăng nhập hoặc mật khẩu không chính xác"; <<#FEE2E2>>
+  stop
+endif
+@enduml
