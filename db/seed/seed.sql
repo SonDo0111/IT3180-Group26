@@ -7,3 +7,4 @@
 \ir 001_seed_accounts.sql
 \ir 002_seed_households.sql
 \ir 003_seed_temporary_residency.sql
+\ir 004_seed_resident_lifecycle_events.sql

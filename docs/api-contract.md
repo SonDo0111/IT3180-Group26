@@ -39,6 +39,10 @@
 | POST | /residents/{id}/events | Record residency change, move-out or death | BQT | US-05, US-17 |
 | POST | /households/{code}/births | Record newborn resident | BQT | US-17 |
 
+- `GET /households` nhận `q` để tìm theo số căn hoặc tên chủ hộ không dấu, và `status` nhận `ACTIVE` hoặc `MOVED_OUT`.
+- `GET /households/{code}/residents` mặc định chỉ trả nhân khẩu đang cư trú. Thêm `include_inactive=1` để xem cả nhân khẩu đã chuyển đi hoặc qua đời.
+- `POST /residents/{id}/events` nhận `type`: `TEMPORARY_STAY`, `TEMPORARY_ABSENCE`, `MOVE_OUT` hoặc `DEATH`. Khi chủ hộ chuyển đi hoặc qua đời và hộ còn người cư trú, gửi `new_head_resident_id`.
+
 ## 4. Fee Management
 
 | Method | Endpoint | Description | Access | User Story |
@@ -91,6 +95,15 @@ migration 010 before running the US-10 server.
 | GET | /reports/revenue | Revenue statistics | BQT, THU_QUY | US-12 |
 | GET | /reports/debts | Outstanding and overdue fees | BQT, THU_QUY | US-12 |
 | GET | /reports/export | Export reports | BQT, THU_QUY | US-12 |
+| GET | /reports/summary | Revenue, debts and CSV from one database snapshot | BQT, THU_QUY | US-12 |
+
+Report endpoints require `period=YYYY-MM`, `period=YYYY-Q1` through `YYYY-Q4`,
+or `period=YYYY`. Reports group by invoice period. Amounts collected count money
+applied to the invoices, including allocated credit, with unapplied excess and
+voided receipts excluded. Partial payments are allocated across mandatory lines
+in proportion to their amount, preserving the exact total in whole VND. Overdue
+days use the local date in Vietnam. The summary includes the matching CSV as
+`data.csv`, so the browser can export the displayed snapshot.
 
 ## 7. HTTP Status Codes
 

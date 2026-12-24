@@ -1,7 +1,17 @@
 #!/usr/bin/env bash
 # Kiểm thử bằng CSDL tạm bên trong PostgreSQL của Docker Compose local.
 set -euo pipefail
-server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server}
+server=${1:?Usage: bash tests/integration/test_us10_http.sh /path/to/apartment_server [--with-reports] [--with-households]}
+shift
+with_reports=no
+with_households=no
+for option in "$@"; do
+    case "$option" in
+        --with-reports) with_reports=yes ;;
+        --with-households) with_households=yes ;;
+        *) exit 2 ;;
+    esac
+done
 port=${BLUEMOON_TEST_PORT:-18082}
 db=bluemoon_us10_test_$$
 work=$(mktemp -d)
@@ -48,7 +58,13 @@ request() {
         exit 1
     fi
 }
-json() { python3 -c "$1" "$work/body"; }
+json() {
+    if ! python3 -c "$1" "$work/body"; then
+        printf 'Kiểm tra JSON thất bại: %s\n' "$1" >&2
+        cat "$work/body" >&2
+        return 1
+    fi
+}
 header='Content-Type: application/json'
 request 200 -c "$work/admin" -H "$header" -d '{"username":"admin","password":"Admin@123"}' "$root/auth/login"
 request 200 -c "$work/treasurer" -H "$header" -d '{"username":"thuquy01","password":"Thuquy@123"}' "$root/auth/login"
@@ -113,3 +129,57 @@ assert_balance 500000 0 475000 PARTIAL
 request 200 -b "$work/admin" "$root/households/0601/payments"
 json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert len(d)==3 and sum(x["status"]=="VOIDED" for x in d)==2'
 echo '[PASS] US-10 partial payment, receipts, overpayment, credit allocation, cancellation and household history'
+
+if [[ "$with_reports" == yes ]]; then
+    request 401 "$root/reports/summary?period=2026-10"
+    request 400 -b "$work/admin" "$root/reports/summary?period=2026-Q5"
+    request 200 -b "$work/treasurer" "$root/reports/revenue?period=2026-10"
+    json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert (d["due_vnd"],d["collected_vnd"])==(975000,500000); assert sum(x["collected_vnd"] for x in d["revenue"])==500000; assert abs(d["collection_rate"]-100*500000/975000)<1e-6'
+    for period in 2026-Q4 2026; do
+        request 200 -b "$work/admin" "$root/reports/summary?period=$period"
+        json 'import csv,io,json,sys; d=json.load(open(sys.argv[1]))["data"]; assert (d["due_vnd"],d["collected_vnd"])==(1950000,500000); assert [x["outstanding_vnd"] for x in d["debts"]]==[475000,975000]; rows=list(csv.reader(io.StringIO(d["csv"].lstrip("\ufeff")))); assert any(r[:3]==["0601","Hộ kiểm thử","2026-10"] and int(r[4])==475000 for r in rows)'
+    done
+    overdue=$(sql -c "SELECT GREATEST(0,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Ho_Chi_Minh')::date-DATE '2026-10-10')")
+    request 200 -b "$work/admin" "$root/reports/debts?period=2026-10"
+    json "import json,sys; d=json.load(open(sys.argv[1]))['data']['debts']; assert d[0]['overdue_days']==$overdue and d[0]['status']=='PARTIAL'"
+    request 200 -b "$work/admin" "$root/reports/export?period=2026-10"
+    json 'import csv,sys; rows=list(csv.reader(open(sys.argv[1],encoding="utf-8-sig"))); assert rows[0]==["Kỳ thu","2026-10"] and rows[2]==["Tổng đã thu","500000"]'
+    request 200 -b "$work/admin" "$root/reports/summary?period=2027-Q1"
+    json 'import json,sys; d=json.load(open(sys.argv[1]))["data"]; assert d["due_vnd"]==0 and d["revenue"]==[] and d["debts"]==[]'
+    echo '[PASS] US-12 monthly, quarterly and annual reports, overdue debt and CSV export'
+fi
+
+if [[ "$with_households" == yes ]]; then
+    household='{"apartment_code":"0602","floor":6,"area_m2":82,"head_name":"Nguyễn Văn Nam","phone_number":"0933444555","move_in_date":"2026-10-01"}'
+    request 401 -H "$header" -d "$household" "$root/households"
+    request 403 -b "$work/treasurer" -H "$header" -d "$household" "$root/households"
+    request 201 -b "$work/admin" -H "$header" -d "$household" "$root/households"
+    request 409 -b "$work/admin" -H "$header" -d "$household" "$root/households"
+    request 200 -b "$work/treasurer" --get --data-urlencode 'q=nguyen van' --data-urlencode 'status=ACTIVE' "$root/households"
+    json 'import json,sys; assert {r["apartment_code"] for r in json.load(open(sys.argv[1]))["data"]} == {"0602"}'
+    request 200 -b "$work/admin" -X PUT -H "$header" -d "${household/82/83}" "$root/households/0602"
+
+    request 201 -b "$work/admin" -H "$header" -d '{"full_name":"Nguyễn Văn Nam","birth_date":"1980-03-10","gender":"Nam","relation_to_head":"Chu ho","cccd":"001080099991"}' "$root/households/0602/residents"
+    request 201 -b "$work/admin" -H "$header" -d '{"full_name":"Vũ Thị Mai","birth_date":"1983-07-22","gender":"Nu","relation_to_head":"Vo","cccd":"001183099992"}' "$root/households/0602/residents"
+    request 201 -b "$work/admin" -H "$header" -d '{"full_name":"Nguyễn Vy","birth_date":"2026-11-01","gender":"Nu","relation_to_head":"Con"}' "$root/households/0602/births"
+    request 200 -b "$work/admin" "$root/households/0602/residents"
+    read -r head successor newborn < <(json 'import json,sys; rows={r["relation_to_head"]:r["resident_id"] for r in json.load(open(sys.argv[1]))["data"]}; print(rows["Chu ho"],rows["Vo"],rows["Con"])')
+
+    request 201 -b "$work/admin" -H "$header" -d '{"type":"TEMPORARY_ABSENCE","start_date":"2026-10-02","end_date":"2026-10-20","reason":"Công tác","destination_address":"Hải Phòng"}' "$root/residents/$head/events"
+    request 409 -b "$work/admin" -H "$header" -d '{"type":"MOVE_OUT","start_date":"2026-12-01","destination_address":"Hà Nội"}' "$root/residents/$head/events"
+    request 200 -b "$work/admin" "$root/residents/$head/events"
+    json 'import json,sys; assert [(r["type"], r["status"]) for r in json.load(open(sys.argv[1]))["data"]] == [("TEMPORARY_ABSENCE","ENDED")]'
+    request 201 -b "$work/admin" -H "$header" -d "{\"type\":\"MOVE_OUT\",\"start_date\":\"2026-12-01\",\"destination_address\":\"Hà Nội\",\"new_head_resident_id\":$successor}" "$root/residents/$head/events"
+    request 201 -b "$work/admin" -H "$header" -d '{"type":"DEATH","start_date":"2026-12-02"}' "$root/residents/$newborn/events"
+    request 200 -b "$work/admin" "$root/households/0602"
+    json 'import json,sys; assert json.load(open(sys.argv[1]))["data"]["head_name"] == "Vũ Thị Mai"'
+    request 200 -b "$work/admin" "$root/households/0602/residents"
+    json 'import json,sys; assert [r["relation_to_head"] for r in json.load(open(sys.argv[1]))["data"]] == ["Chu ho"]'
+    request 200 -b "$work/admin" "$root/households/0602/residents?include_inactive=1"
+    json 'import json,sys; assert {r["status"] for r in json.load(open(sys.argv[1]))["data"]} == {"RESIDING","MOVED_OUT","DECEASED"}'
+    request 200 -b "$work/admin" "$root/residents/$newborn/events"
+    json 'import json,sys; assert [r["type"] for r in json.load(open(sys.argv[1]))["data"]] == ["DEATH","BIRTH"]'
+    request 200 -b "$work/admin" "$root/households/0602/history"
+    json 'import json,sys; assert [(r["old_area_m2"],r["new_area_m2"]) for r in json.load(open(sys.argv[1]))["data"]] == [(82,83)]'
+    echo '[PASS] US-03/04/05/11/17 household, residents, permissions, search and lifecycle'
+fi

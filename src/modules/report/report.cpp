@@ -21,31 +21,7 @@ Result ReportService::searchHouseholds(std::string_view session_token,
         return auth;
     }
 
-    out_households.clear();
-    std::string folded_keyword = normalizeVietnameseFold(query.keyword);
-
-    auto all_households = household_repo_.findAllHouseholds();
-    out_households.reserve(all_households.size());
-
-    for (const Household& hh : all_households) {
-        // US-11 Scenario 6: Filter by residency status if provided
-        if (query.status_filter.has_value() && hh.status != query.status_filter.value()) {
-            continue;
-        }
-
-        // US-11 Scenario 1 & 5: Match by apartment_code or accent-insensitive partial head_name
-        if (!folded_keyword.empty()) {
-            std::string folded_apt = normalizeVietnameseFold(hh.apartment_code);
-            std::string folded_head = normalizeVietnameseFold(hh.head_name);
-            bool matches_apt = folded_apt.find(folded_keyword) != std::string::npos;
-            bool matches_head = folded_head.find(folded_keyword) != std::string::npos;
-            if (!matches_apt && !matches_head) {
-                continue;
-            }
-        }
-
-        out_households.push_back(hh);
-    }
+    out_households = household_repo_.searchHouseholds(query.keyword, query.status_filter);
 
     // US-11 Scenario 3: Notify when no matching household is found
     if (out_households.empty()) {
