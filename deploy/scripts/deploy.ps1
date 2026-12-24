@@ -31,7 +31,7 @@ $ErrorActionPreference = "Stop"
 function Write-Info([string]$Msg) { Write-Host "[deploy] $Msg" -ForegroundColor Cyan }
 function Write-Ok([string]$Msg)   { Write-Host "[  ok  ] $Msg" -ForegroundColor Green }
 function Write-Warn([string]$Msg) { Write-Host "[ warn ] $Msg" -ForegroundColor Yellow }
-function Write-Fail([string]$Msg) { Write-Error "[ fail ] $Msg"; exit 1 }
+function Write-Fail([string]$Msg) { Write-Host "[ fail ] $Msg" -ForegroundColor Red; exit 1 }
 
 if ($Command -eq "help") {
     Get-Help $MyInvocation.MyCommand.Path -Detailed
@@ -50,6 +50,31 @@ function Test-Online {
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $AutoInstall = -not $NoAutoInstall.IsPresent
 
+function Invoke-NativeQuiet([scriptblock]$Block) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Block *> $null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Get-WslDistros {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $raw = & wsl.exe -l -q 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            return @()
+        }
+        return @($raw | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ -and $_ -notmatch "^docker-desktop" })
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
 # 1. Check WSL2
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     if ($AutoInstall -and (Test-Online)) {
@@ -60,14 +85,14 @@ if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     Write-Fail "WSL2 is required because apartment_server uses POSIX libxcrypt. Run 'wsl --install -d Ubuntu' in an elevated PowerShell."
 }
 
-$Distros = @(wsl.exe -l -q 2>$null | ForEach-Object { ($_ -replace "`0", "").Trim() } | Where-Object { $_ -and $_ -notmatch "^docker-desktop" })
+$Distros = @(Get-WslDistros)
 if ($Distros.Count -eq 0) {
     if ($AutoInstall -and (Test-Online)) {
         Write-Warn "No Linux distribution found in WSL2. Installing Ubuntu..."
         wsl.exe --install -d Ubuntu
         Write-Fail "Complete Ubuntu initial user setup, then re-run this script."
     }
-    Write-Fail "No WSL2 Linux distribution installed. Run 'wsl --install -d Ubuntu'."
+    Write-Fail "No WSL2 Linux distribution installed (or WSL is inaccessible). Run 'wsl --install -d Ubuntu'."
 }
 
 if ([string]::IsNullOrWhiteSpace($Distro)) {
@@ -86,8 +111,8 @@ if (-not (Get-Command docker.exe -ErrorAction SilentlyContinue)) {
     Write-Fail "Docker Desktop is required. Install from https://www.docker.com/products/docker-desktop/ and enable WSL Integration for '$Distro'."
 }
 
-docker.exe info *> $null
-if ($LASTEXITCODE -ne 0) {
+$dockerExit = Invoke-NativeQuiet { docker.exe info }
+if ($dockerExit -ne 0) {
     $DesktopExe = Join-Path $env:ProgramFiles "Docker\Docker\Docker Desktop.exe"
     if (Test-Path $DesktopExe) {
         Write-Warn "Docker daemon not running. Launching Docker Desktop..."
@@ -95,27 +120,40 @@ if ($LASTEXITCODE -ne 0) {
         $retries = 30
         do {
             Start-Sleep -Seconds 2
-            docker.exe info *> $null
+            $dockerExit = Invoke-NativeQuiet { docker.exe info }
             $retries--
-        } while ($LASTEXITCODE -ne 0 -and $retries -gt 0)
+        } while ($dockerExit -ne 0 -and $retries -gt 0)
     }
-    docker.exe info *> $null
-    if ($LASTEXITCODE -ne 0) {
+    $dockerExit = Invoke-NativeQuiet { docker.exe info }
+    if ($dockerExit -ne 0) {
         Write-Fail "Docker Desktop is not running. Start Docker Desktop and wait until Engine is ready."
     }
 }
 Write-Ok "Docker Desktop is running."
 
 # 3. Convert Windows repo path to WSL path and delegate to deploy.sh
-$EscapedWinPath = $RepoRoot.Replace("\", "\\").Replace("'", "'\\''")
-$WslRepoPath = (wsl.exe -d $Distro -- bash -lc "wslpath -a '$EscapedWinPath'").Trim()
-if ([string]::IsNullOrWhiteSpace($WslRepoPath)) {
+$WinPathForward = ($RepoRoot -replace "\\", "/").Replace("'", "'\''")
+$WslPathOutput = (& wsl.exe -d $Distro -- bash -lc "wslpath -a '$WinPathForward'" | Out-String)
+$WslRepoPath = if ($null -ne $WslPathOutput) { $WslPathOutput.Trim() } else { "" }
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($WslRepoPath)) {
     Write-Fail "Failed to map repository path '$RepoRoot' into WSL2."
 }
 
+$SafeWslPath = $WslRepoPath.Replace("'", "'\''")
 $AutoInstallEnv = if ($AutoInstall) { "1" } else { "0" }
-$BashCmd = "cd '$WslRepoPath' && AUTO_INSTALL=$AutoInstallEnv BUILD_TYPE=$BuildType BLUEMOON_PORT=$Port bash ./deploy/scripts/deploy.sh $Command"
+$BuildTypeEnv = if ($PSBoundParameters.ContainsKey("BuildType")) { "BUILD_TYPE=$BuildType " } else { "" }
+$PortEnv = if ($PSBoundParameters.ContainsKey("Port")) { "BLUEMOON_PORT=$Port " } else { "" }
+$BashCmd = "cd '$SafeWslPath' && AUTO_INSTALL=$AutoInstallEnv ${BuildTypeEnv}${PortEnv}bash ./deploy/scripts/deploy.sh $Command"
 
 Write-Info "Running '$Command' inside WSL2 ($Distro)..."
-wsl.exe -d $Distro -- bash -lc $BashCmd
-exit $LASTEXITCODE
+& wsl.exe -d $Distro -- bash -lc $BashCmd
+$ExitCode = $LASTEXITCODE
+
+if ($ExitCode -eq 0 -and $Command -eq "up") {
+    # Keep WSL2 alive while apartment_server runs so idle distro shutdown does not kill it.
+    $WatchScript = "pid_file='$SafeWslPath/.apartment_server.pid'`nwhile [ -f `"`$pid_file`" ] && kill -0 `"`$(cat `"`$pid_file`" 2>/dev/null)`" 2>/dev/null; do sleep 2; done"
+    $WatchB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($WatchScript))
+    Start-Process -FilePath "wsl.exe" -WindowStyle Hidden -ArgumentList "-d `"$Distro`" -- bash -c `"printf '%s' '$WatchB64' | base64 -d | bash`"" | Out-Null
+}
+
+exit $ExitCode
