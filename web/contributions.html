@@ -16,7 +16,7 @@
     </style>
 </head>
 <body>
-<header><h1>Đóng góp tự nguyện</h1><nav><a href="/">Màn hình chính</a></nav></header>
+<header><h1>Đóng góp tự nguyện</h1><nav><a href="/login.html">Màn hình chính</a></nav></header>
 <main>
     <p role="status" id="status"></p>
     <details class="card">
@@ -86,7 +86,7 @@
             headers: body ? {'Content-Type':'application/json'} : {},
             body: body ? JSON.stringify(body) : undefined
         });
-        if (response.status === 401) { location.href = '/'; throw new Error('Phiên đã hết hạn.'); }
+        if (response.status === 401) { location.href = '/login.html'; throw new Error('Phiên đã hết hạn.'); }
         const result = await response.json();
         if (!response.ok) {
             const error = new Error(result.message);

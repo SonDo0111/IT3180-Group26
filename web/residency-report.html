@@ -8,7 +8,7 @@
     <style>[hidden] { display: none !important; }</style>
 </head>
 <body>
-<header><h1>Báo cáo nhân khẩu</h1><nav><a href="/">Màn hình chính</a></nav></header>
+<header><h1>Báo cáo nhân khẩu</h1><nav><a href="/login.html">Màn hình chính</a></nav></header>
 <main>
     <form id="filters" class="card bar">
         <label>Kỳ báo cáo
@@ -61,7 +61,7 @@
         el('download').hidden = true;
         try {
             const response = await fetch(endpoint + query);
-            if (response.status === 401) { location.href = '/'; return; }
+            if (response.status === 401) { location.href = '/login.html'; return; }
             const body = await response.json();
             if (!response.ok) throw new Error(body.message);
             if (body.data.empty) { el('status').textContent = body.message; return; }
