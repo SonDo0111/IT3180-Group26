@@ -201,11 +201,6 @@ int main()
         redirect.set_header("Location", "/household/index.html");
         return redirect;
     });
-    CROW_ROUTE(app, "/household/")([] {
-        crow::response redirect(302);
-        redirect.set_header("Location", "/household/index.html");
-        return redirect;
-    });
     CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
     CROW_ROUTE(app, "/household/style.css")(
         [] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
