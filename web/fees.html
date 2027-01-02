@@ -1,245 +1,510 @@
 <!doctype html>
 <html lang="vi">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Danh mục khoản thu | BlueMoon</title>
-    <link rel="stylesheet" href="/household/style.css">
-    <style>
-        #create { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: end; }
-        #items td:first-child { min-width: 130px; }
-        #history-empty:not([hidden]) + table { display: none; }
-        #items td:nth-child(5), #history-items td:nth-child(-n+2) { text-align: right; white-space: nowrap; }
-    </style>
-    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
-</head>
-<body class="app">
-<aside class="side">
-    <div class="brand"><span class="moon"></span>BlueMoon</div>
-    <nav aria-label="Các trang">
-        <a href="/login.html">Trang chính</a>
-        <a href="/household/index.html">Hộ khẩu và nhân khẩu</a>
-        <a href="/fees.html" aria-current="page">Danh mục khoản thu</a>
-        <a href="/invoices.html">Thông báo phí</a>
-        <a href="/reports.html">Báo cáo thu và công nợ</a>
-        <a href="/contributions.html">Đóng góp tự nguyện</a>
-        <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
-    </nav>
-    <div class="me"><span id="role"></span><button id="out" type="button">Đăng xuất</button></div>
-</aside>
-<main>
-    <div class="top"><h1>Danh mục khoản thu</h1></div>
-    <p id="message" class="note" role="status"></p>
-    <div class="card">
-        <table aria-label="Các khoản thu">
-            <thead><tr><th>Tên</th><th>Loại</th><th>Chu kỳ</th><th>Cách tính</th><th class="r">Đơn giá</th><th>Trạng thái</th><th></th></tr></thead>
-            <tbody id="items"></tbody>
-        </table>
-    </div>
-    <section id="history" class="card" hidden>
-        <h2 id="history-title">Lịch sử đơn giá</h2>
-        <p id="history-empty" class="empty" hidden>Khoản thu chưa có lần đổi giá nào.</p>
-        <table aria-labelledby="history-title">
-            <thead><tr><th class="r">Giá cũ</th><th class="r">Giá mới</th><th>Ngày hiệu lực</th><th>Người sửa</th></tr></thead>
-            <tbody id="history-items"></tbody>
-        </table>
-    </section>
-    <section class="card">
-            <h2>Thêm khoản thu</h2>
-        <form id="create" class="grid">
-            <label class="fld">Tên khoản thu <input name="name" maxlength="120" required></label>
-            <label class="fld">Loại <select name="category" required>
-                <option value="MANDATORY">Bắt buộc</option><option value="VOLUNTARY">Tự nguyện</option>
-            </select></label>
-            <label class="fld">Chu kỳ <select name="cycle" required>
-                <option value="MONTHLY">Hàng tháng</option><option value="CAMPAIGN">Theo đợt</option>
-            </select></label>
-            <label class="fld">Cách tính <select name="calculation" required>
-                <option value="AREA">Theo m²</option><option value="VEHICLE">Theo xe</option>
-                <option value="FIXED">Cố định theo hộ</option>
-            </select></label>
-            <label class="fld">Đơn giá (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
-            <button class="btn" type="submit">Thêm khoản thu</button>
-        </form>
-        <p id="vehicle-hint" class="hint" hidden>Hệ thống chưa có dữ liệu xe. Khoản bắt buộc hàng tháng tính theo xe sẽ làm việc lập thông báo phí bị chặn.</p>
-    </section>
-</main>
-<dialog id="price-dialog">
-    <h2 id="price-title">Đổi đơn giá</h2>
-    <form id="price-form">
-        <label class="fld">Đơn giá mới (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
-        <div class="acts">
-            <button id="cancel-price" class="btn ghost" type="button">Hủy</button>
-            <button class="btn" type="submit">Lưu đơn giá</button>
-        </div>
-    </form>
-    <p id="price-error" class="err" role="alert"></p>
-</dialog>
-<script>
-    fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
-        if (!me) return;
-        sessionStorage.setItem('role', me.data.role);
-        document.documentElement.dataset.role = me.data.role;
-        document.getElementById('role').textContent = me.data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
-    }).catch(() => {});
-    document.getElementById('out').addEventListener('click', async () => {
-        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (error) {}
-        sessionStorage.clear();
-        location.href = '/login.html';
-    });
-</script>
-<script>
-    const labels = {
-        MANDATORY: 'Bắt buộc', VOLUNTARY: 'Tự nguyện', MONTHLY: 'Hàng tháng', CAMPAIGN: 'Theo đợt',
-        AREA: 'Theo m²', VEHICLE: 'Theo xe', FIXED: 'Cố định theo hộ'
-    };
-    const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
-    const message = document.querySelector('#message');
-    const priceDialog = document.querySelector('#price-dialog');
-    const priceForm = document.querySelector('#price-form');
-    const priceError = document.querySelector('#price-error');
-    let editedItem = null;
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Khoản thu · BlueMoon</title>
+        <link rel="stylesheet" href="/styles.css" />
+        <style>
+            #create {
+                display: grid;
+                gap: 12px;
+                grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+                align-items: end;
+            }
+            #create label {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+            }
+            .actions {
+                display: flex;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            .hint {
+                font-size: 0.82rem;
+                color: var(--subtle);
+                margin: 0 0 12px;
+            }
+            .warn {
+                background: var(--warn-bg);
+                border: 1px solid var(--warn-border);
+                color: var(--warn-ink);
+                padding: 8px 12px;
+                border-radius: var(--radius-sm);
+                font-size: 0.82rem;
+                margin: 12px 0 0;
+            }
+            #message {
+                margin: 0;
+                font-size: 0.84rem;
+            }
+            #message:empty {
+                display: none;
+            }
+            #message:not(:empty) {
+                padding: 9px 12px;
+                border-radius: var(--radius-sm);
+                border: 1px solid var(--info-border);
+                background: var(--info-bg);
+                color: var(--info-ink);
+            }
+            #message.err:not(:empty) {
+                background: var(--err-bg);
+                border-color: var(--err-border);
+                color: var(--err-ink);
+            }
+            #message.ok:not(:empty) {
+                background: var(--ok-bg);
+                border-color: var(--ok-border);
+                color: var(--ok-ink);
+            }
+            .catalog-table th:nth-child(5),
+            .catalog-table td:nth-child(5),
+            .history-table th:nth-child(1),
+            .history-table td:nth-child(1),
+            .history-table th:nth-child(2),
+            .history-table td:nth-child(2) {
+                text-align: right;
+                white-space: nowrap;
+            }
+            .catalog-table td:nth-child(1),
+            .catalog-table td:nth-child(5),
+            .history-table td:nth-child(2) {
+                font-weight: 600;
+            }
+            #price-form {
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+            }
+            #price-form label {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+            }
+        </style>
+        <link rel="stylesheet" href="/navigation.css" />
+    </head>
+    <body>
+        <header class="topbar">
+            <div class="topbar-inner">
+                <a class="brand" href="/login.html">
+                    <span class="brand-mark" aria-hidden="true">BM</span>
+                    <h1 class="brand-title">BlueMoon</h1>
+                </a>
+                <nav class="nav-links" aria-label="Điều hướng">
+                    <a href="/login.html">Tổng quan</a>
+                    <a href="/household/index.html">Hộ khẩu</a>
+                    <span class="nav-current" aria-current="page"
+                        >Khoản thu</span
+                    >
+                    <a href="/invoices.html">Thông báo phí</a>
+                    <a href="/reports.html">Báo cáo thu</a>
+                    <a href="/contributions.html">Đóng góp</a>
+                    <a id="nav-residency" href="/residency-report.html"
+                        >Nhân khẩu</a
+                    >
+                </nav>
+                <div class="topbar-right">
+                    <a class="topbar-account-link" href="/account.html#/profile"
+                        >Tài khoản</a
+                    >
+                    <button
+                        id="logout-btn"
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                    >
+                        Đăng xuất
+                    </button>
+                </div>
+            </div>
+        </header>
+        <main class="container stack">
+            <div class="page-header">
+                <h2 class="page-title">Khoản thu</h2>
+            </div>
 
-    async function request(path = '', method = 'GET', data) {
-        const options = { method, credentials: 'same-origin' };
-        if (data !== undefined) {
-            options.headers = { 'Content-Type': 'application/json' };
-            options.body = JSON.stringify(data);
-        }
-        const response = await fetch('/api/fees' + path, options);
-        if (response.status === 401) {
-            location.assign('/login.html');
-            throw new Error('Phiên đăng nhập đã hết hạn.');
-        }
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.message);
-        return result;
-    }
+            <details class="card">
+                <summary>Thêm khoản thu</summary>
+                <form id="create">
+                    <label
+                        >Tên khoản thu
+                        <input name="name" maxlength="120" required
+                    /></label>
+                    <label
+                        >Loại
+                        <select name="category" required>
+                            <option value="MANDATORY">Bắt buộc</option>
+                            <option value="VOLUNTARY">Tự nguyện</option>
+                        </select></label
+                    >
+                    <label
+                        >Chu kỳ
+                        <select name="cycle" required>
+                            <option value="MONTHLY">Hàng tháng</option>
+                            <option value="CAMPAIGN">Theo đợt</option>
+                        </select></label
+                    >
+                    <label
+                        >Cách tính
+                        <select name="calculation" required>
+                            <option value="AREA">Theo m²</option>
+                            <option value="VEHICLE">Theo xe</option>
+                            <option value="FIXED">Cố định theo hộ</option>
+                        </select></label
+                    >
+                    <label
+                        >Đơn giá (đồng)
+                        <input
+                            name="unit_price_vnd"
+                            type="number"
+                            min="1"
+                            step="1"
+                            required
+                    /></label>
+                    <button type="submit" class="btn btn-primary">Thêm</button>
+                </form>
+                <p id="vehicle-warning" class="warn" hidden>
+                    Phí bắt buộc hàng tháng tính theo xe sẽ chặn lập thông báo
+                    phí v1.0.
+                </p>
+            </details>
 
-    function say(text, bad = false) {
-        message.textContent = text;
-        message.classList.toggle('bad', bad);
-    }
+            <p id="message" role="status"></p>
 
-    function pill(cell, text, kind = '') {
-        const tag = document.createElement('span');
-        tag.className = `pill ${kind}`;
-        tag.textContent = text;
-        cell.replaceChildren(tag);
-    }
+            <section class="card">
+                <div class="table-wrap">
+                    <table
+                        class="data-table catalog-table"
+                        aria-label="Danh mục khoản thu"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Tên khoản thu</th>
+                                <th>Loại</th>
+                                <th>Chu kỳ</th>
+                                <th>Cách tính</th>
+                                <th>Đơn giá</th>
+                                <th>Trạng thái</th>
+                                <th>Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody id="items"></tbody>
+                    </table>
+                </div>
+            </section>
 
-    function cells(row, values) {
-        for (const value of values) row.insertCell().textContent = value;
-    }
-
-    function action(container, title, handler) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.textContent = title;
-        button.className = 'btn ghost sm';
-        button.addEventListener('click', async () => {
-            button.disabled = true;
-            message.textContent = '';
-            try { await handler(); }
-            catch (error) { say(error.message, true); }
-            finally { button.disabled = false; }
-        });
-        container.append(button);
-    }
-
-    async function showHistory(item) {
-        const result = await request(`/${item.id}/history`);
-        const table = document.querySelector('#history-items');
-        table.replaceChildren();
-        for (const change of result.data) {
-            cells(table.insertRow(), [currency.format(change.old_unit_price_vnd),
-                currency.format(change.new_unit_price_vnd), new Date(change.effective_at).toLocaleString('vi-VN'),
-                change.changed_by]);
-        }
-        document.querySelector('#history-title').textContent = `Lịch sử đơn giá — ${item.name}`;
-        document.querySelector('#history-empty').hidden = result.data.length !== 0;
-        document.querySelector('#history').hidden = false;
-    }
-
-    async function loadCatalog() {
-        const result = await request();
-        const table = document.querySelector('#items');
-        table.replaceChildren();
-        for (const item of result.data) {
-            const row = table.insertRow();
-            cells(row, [item.name, labels[item.category], labels[item.cycle], labels[item.calculation],
-                currency.format(item.unit_price_vnd), item.active ? 'Đang áp dụng' : 'Ngừng áp dụng']);
-            row.cells[0].className = 'code';
-            pill(row.cells[5], item.active ? 'Đang áp dụng' : 'Ngừng áp dụng', item.active ? 'ok' : '');
-            const last = row.insertCell();
-            last.className = 'acts-cell';
-            const controls = document.createElement('div');
-            controls.className = 'acts';
-            last.append(controls);
-            action(controls, 'Đổi giá', () => {
-                editedItem = item;
-                priceError.textContent = '';
-                document.querySelector('#price-title').textContent = `Đổi đơn giá — ${item.name}`;
-                priceForm.elements.unit_price_vnd.value = item.unit_price_vnd;
-                priceDialog.showModal();
+            <section id="history" class="card" hidden>
+                <h2 id="history-title" class="card-title">Lịch sử đơn giá</h2>
+                <p id="history-empty" class="empty-note" hidden>
+                    Chưa có lần đổi giá nào.
+                </p>
+                <div class="table-wrap">
+                    <table
+                        class="data-table history-table"
+                        aria-labelledby="history-title"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Giá cũ</th>
+                                <th>Giá mới</th>
+                                <th>Ngày hiệu lực</th>
+                                <th>Người sửa</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-items"></tbody>
+                    </table>
+                </div>
+            </section>
+        </main>
+        <dialog id="price-dialog">
+            <h2 id="price-title">Đổi đơn giá</h2>
+            <p id="price-hint" class="hint"></p>
+            <form id="price-form">
+                <label
+                    >Đơn giá mới (đồng)
+                    <input
+                        name="unit_price_vnd"
+                        type="number"
+                        min="1"
+                        step="1"
+                        required
+                /></label>
+                <div class="dialog-actions">
+                    <button
+                        id="cancel-price"
+                        type="button"
+                        class="btn btn-secondary"
+                    >
+                        Hủy
+                    </button>
+                    <button type="submit" class="btn btn-primary">Lưu</button>
+                </div>
+            </form>
+            <p id="price-error" role="alert"></p>
+        </dialog>
+        <script>
+            const labels = {
+                MANDATORY: "Bắt buộc",
+                VOLUNTARY: "Tự nguyện",
+                MONTHLY: "Hàng tháng",
+                CAMPAIGN: "Theo đợt",
+                AREA: "Theo m²",
+                VEHICLE: "Theo xe",
+                FIXED: "Cố định",
+            };
+            const currency = new Intl.NumberFormat("vi-VN", {
+                style: "currency",
+                currency: "VND",
             });
-            action(controls, item.active ? 'Ngừng áp dụng' : 'Bật lại', async () => {
-                const updated = await request(`/${item.id}/status`, 'PATCH', { active: !item.active });
-                await loadCatalog();
-                say(updated.message);
+            const message = document.querySelector("#message");
+            const priceDialog = document.querySelector("#price-dialog");
+            const priceForm = document.querySelector("#price-form");
+            const priceError = document.querySelector("#price-error");
+            const priceHint = document.querySelector("#price-hint");
+            const createForm = document.querySelector("#create");
+            const vehicleWarning = document.querySelector("#vehicle-warning");
+            let editedItem = null;
+
+            function setMessage(text, isError = false) {
+                message.textContent = text || "";
+                message.className = text ? (isError ? "err" : "ok") : "";
+            }
+
+            function pill(text, tone) {
+                const span = document.createElement("span");
+                span.className = `pill pill-${tone}`;
+                span.textContent = text;
+                return span;
+            }
+
+            function syncVehicleWarning() {
+                const cat = createForm.elements.category.value;
+                const cyc = createForm.elements.cycle.value;
+                const calc = createForm.elements.calculation.value;
+                vehicleWarning.hidden = !(
+                    cat === "MANDATORY" &&
+                    cyc === "MONTHLY" &&
+                    calc === "VEHICLE"
+                );
+            }
+            createForm.elements.category.addEventListener(
+                "change",
+                syncVehicleWarning,
+            );
+            createForm.elements.cycle.addEventListener(
+                "change",
+                syncVehicleWarning,
+            );
+            createForm.elements.calculation.addEventListener(
+                "change",
+                syncVehicleWarning,
+            );
+            syncVehicleWarning();
+
+            document
+                .querySelector("#logout-btn")
+                .addEventListener("click", async () => {
+                    try {
+                        await fetch("/api/auth/logout", {
+                            method: "POST",
+                            credentials: "same-origin",
+                        });
+                    } catch (_) {}
+                    location.assign("/login.html");
+                });
+
+            fetch("/api/auth/me", { credentials: "same-origin" })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((body) => {
+                    if (body?.data?.role && body.data.role !== "BQT") {
+                        const nav = document.querySelector("#nav-residency");
+                        if (nav) nav.hidden = true;
+                    }
+                })
+                .catch(() => {});
+
+            async function request(path = "", method = "GET", data) {
+                const options = { method, credentials: "same-origin" };
+                if (data !== undefined) {
+                    options.headers = { "Content-Type": "application/json" };
+                    options.body = JSON.stringify(data);
+                }
+                const response = await fetch("/api/fees" + path, options);
+                if (response.status === 401) {
+                    location.assign("/login.html");
+                    throw new Error("Phiên đăng nhập đã hết hạn.");
+                }
+                const result = await response.json();
+                if (!response.ok) throw new Error(result.message);
+                return result;
+            }
+
+            function cells(row, values) {
+                for (const value of values)
+                    row.insertCell().textContent = value;
+            }
+
+            function action(container, title, handler) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.textContent = title;
+                button.addEventListener("click", async () => {
+                    button.disabled = true;
+                    setMessage("");
+                    try {
+                        await handler();
+                    } catch (error) {
+                        setMessage(error.message, true);
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+                container.append(button);
+            }
+
+            async function showHistory(item) {
+                const result = await request(`/${item.id}/history`);
+                const table = document.querySelector("#history-items");
+                table.replaceChildren();
+                for (const change of result.data) {
+                    cells(table.insertRow(), [
+                        currency.format(change.old_unit_price_vnd),
+                        currency.format(change.new_unit_price_vnd),
+                        new Date(change.effective_at).toLocaleString("vi-VN"),
+                        change.changed_by,
+                    ]);
+                }
+                document.querySelector("#history-title").textContent =
+                    `Lịch sử đơn giá · ${item.name}`;
+                document.querySelector("#history-empty").hidden =
+                    result.data.length !== 0;
+                document.querySelector("#history").hidden = false;
+            }
+
+            async function loadCatalog() {
+                const result = await request();
+                const table = document.querySelector("#items");
+                table.replaceChildren();
+                for (const item of result.data) {
+                    const row = table.insertRow();
+                    cells(row, [
+                        item.name,
+                        labels[item.category],
+                        labels[item.cycle],
+                        labels[item.calculation],
+                        currency.format(item.unit_price_vnd),
+                    ]);
+                    row.insertCell().append(
+                        pill(
+                            item.active ? "Đang áp dụng" : "Ngừng",
+                            item.active ? "ok" : "muted",
+                        ),
+                    );
+                    const controls = row.insertCell();
+                    controls.className = "actions";
+                    action(controls, "Đổi giá", () => {
+                        editedItem = item;
+                        priceError.textContent = "";
+                        document.querySelector("#price-title").textContent =
+                            `Đổi đơn giá · ${item.name}`;
+                        if (item.kind === "SERVICE") {
+                            priceHint.textContent =
+                                "Quy định: 2.500 – 16.500 đ/m².";
+                        } else if (item.kind === "MANAGEMENT") {
+                            priceHint.textContent =
+                                "Quy định: tối thiểu 7.000 đ/m².";
+                        } else {
+                            priceHint.textContent = "";
+                        }
+                        priceForm.elements.unit_price_vnd.value =
+                            item.unit_price_vnd;
+                        priceDialog.showModal();
+                    });
+                    action(
+                        controls,
+                        item.active ? "Ngừng" : "Bật lại",
+                        async () => {
+                            const updated = await request(
+                                `/${item.id}/status`,
+                                "PATCH",
+                                { active: !item.active },
+                            );
+                            await loadCatalog();
+                            setMessage(updated.message);
+                        },
+                    );
+                    action(controls, "Lịch sử", () => showHistory(item));
+                }
+            }
+
+            function formValues(form) {
+                const values = Object.fromEntries(new FormData(form));
+                const price = Number(values.unit_price_vnd);
+                if (!Number.isSafeInteger(price) || price <= 0)
+                    throw new Error("Đơn giá phải là số nguyên dương.");
+                return { ...values, unit_price_vnd: price };
+            }
+
+            document
+                .querySelector("#create")
+                .addEventListener("submit", async (event) => {
+                    event.preventDefault();
+                    const form = event.currentTarget;
+                    const button = form.querySelector("button");
+                    button.disabled = true;
+                    setMessage("");
+                    try {
+                        const result = await request(
+                            "",
+                            "POST",
+                            formValues(form),
+                        );
+                        form.reset();
+                        syncVehicleWarning();
+                        await loadCatalog();
+                        setMessage(result.message);
+                    } catch (error) {
+                        setMessage(error.message, true);
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+
+            priceForm.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const button = priceForm.querySelector('button[type="submit"]');
+                const item = editedItem;
+                button.disabled = true;
+                priceError.textContent = "";
+                try {
+                    const result = await request(
+                        `/${item.id}`,
+                        "PUT",
+                        formValues(priceForm),
+                    );
+                    priceDialog.close();
+                    await loadCatalog();
+                    if (!document.querySelector("#history").hidden)
+                        await showHistory(item);
+                    setMessage(result.message);
+                } catch (error) {
+                    if (priceDialog.open)
+                        priceError.textContent = error.message;
+                    else setMessage(error.message, true);
+                } finally {
+                    button.disabled = false;
+                }
             });
-            action(controls, 'Lịch sử', () => showHistory(item));
-        }
-    }
 
-    function formValues(form) {
-        const values = Object.fromEntries(new FormData(form));
-        const price = Number(values.unit_price_vnd);
-        if (!Number.isSafeInteger(price) || price <= 0) throw new Error('Đơn giá phải là số nguyên dương.');
-        return { ...values, unit_price_vnd: price };
-    }
-
-    document.querySelector('#create').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const button = form.querySelector('button');
-        button.disabled = true;
-        message.textContent = '';
-        try {
-            const result = await request('', 'POST', formValues(form));
-            form.reset();
-            await loadCatalog();
-            say(result.message);
-        } catch (error) { say(error.message, true); }
-        finally { button.disabled = false; }
-    });
-
-    priceForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const button = priceForm.querySelector('button[type="submit"]');
-        const item = editedItem;
-        button.disabled = true;
-        priceError.textContent = '';
-        try {
-            const result = await request(`/${item.id}`, 'PUT', formValues(priceForm));
-            priceDialog.close();
-            await loadCatalog();
-            if (!document.querySelector('#history').hidden) await showHistory(item);
-            say(result.message);
-        } catch (error) {
-            if (priceDialog.open) priceError.textContent = error.message;
-            else say(error.message, true);
-        } finally { button.disabled = false; }
-    });
-
-    document.querySelector('#cancel-price').addEventListener('click', () => priceDialog.close());
-    const create = document.querySelector('#create');
-    create.addEventListener('change', () => {
-        const { category, cycle, calculation } = create.elements;
-        document.querySelector('#vehicle-hint').hidden = category.value !== 'MANDATORY' || cycle.value !== 'MONTHLY' ||
-            calculation.value !== 'VEHICLE';
-    });
-    loadCatalog().catch((error) => say(error.message, true));
-</script>
-</body>
+            document
+                .querySelector("#cancel-price")
+                .addEventListener("click", () => priceDialog.close());
+            loadCatalog().catch((error) => {
+                setMessage(error.message, true);
+            });
+        </script>
+    </body>
 </html>

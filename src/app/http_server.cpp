@@ -4,18 +4,18 @@
 #include "modules/fee/api/fee_routes.hpp"
 #include "modules/fee/infra/pg_fee_repository.hpp"
 #include "modules/household/api/household_routes.hpp"
-#include "modules/payment/api/invoice_routes.hpp"
 #include "modules/payment/api/contribution_routes.hpp"
+#include "modules/payment/api/invoice_routes.hpp"
 #include "modules/payment/infra/pg_contribution_repository.hpp"
 #include "modules/payment/infra/pg_invoice_repository.hpp"
 #include "modules/report/api/financial_report_routes.hpp"
 #include "modules/report/api/residency_report_routes.hpp"
-#include "modules/report/infra/pg_residency_report_repository.hpp"
-#include "modules/report/infra/pg_financial_report_repository.hpp"
 #include "modules/report/infra/invoice_payment_history_provider.hpp"
+#include "modules/report/infra/pg_financial_report_repository.hpp"
+#include "modules/report/infra/pg_residency_report_repository.hpp"
 
-#include <crow.h>
 #include <charconv>
+#include <crow.h>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
@@ -141,7 +141,8 @@ crow::response profileResponse(AuthService& auth, std::string_view token,
         response.set_header("Content-Type", "application/json; charset=utf-8");
         response.set_header("Cache-Control", "no-store");
         return response;
-    } catch (const std::exception&) {
+    }
+    catch (const std::exception&) {
         return serverError();
     }
 }
@@ -160,7 +161,8 @@ int main()
     if (const char* configured_port = std::getenv("BLUEMOON_PORT")) {
         const std::string_view value(configured_port);
         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), port);
-        if (error != std::errc{} || end != value.data() + value.size() || port == 0 || port > 65535) {
+        if (error != std::errc{} || end != value.data() + value.size() || port == 0 ||
+            port > 65535) {
             std::cerr << "BLUEMOON_PORT must be between 1 and 65535.\n";
             return 1;
         }
@@ -177,22 +179,40 @@ int main()
     PgFinancialReportRepository report_repository(database_url);
     FinancialReportService reports(auth, report_repository);
     PgContributionRepository contribution_repository(database_url);
-    ContributionService contributions(auth,contribution_repository);
+    ContributionService contributions(auth, contribution_repository);
     PgResidencyReportRepository residency_repository(database_url);
-    ResidencyReportService residency(auth,residency_repository);
+    ResidencyReportService residency(auth, residency_repository);
     crow::SimpleApp app;
 
     CROW_ROUTE(app, "/")([] { return webPage("web/login.html"); });
+    CROW_ROUTE(app, "/index.html")([] { return webPage("web/index.html"); });
     CROW_ROUTE(app, "/login.html")([] { return webPage("web/login.html"); });
+    CROW_ROUTE(app, "/account.html")([] { return webPage("web/account.html"); });
+    CROW_ROUTE(app,
+               "/styles.css")([] { return webPage("web/styles.css", "text/css; charset=utf-8"); });
+    CROW_ROUTE(app,
+               "/app.js")([] { return webPage("web/app.js", "text/javascript; charset=utf-8"); });
+    CROW_ROUTE(app, "/navigation.css")(
+        [] { return webPage("web/navigation.css", "text/css; charset=utf-8"); });
+    CROW_ROUTE(app, "/confirm.js")(
+        [] { return webPage("web/confirm.js", "text/javascript; charset=utf-8"); });
     CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
     CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });
     CROW_ROUTE(app, "/contributions.html")([] { return webPage("web/contributions.html"); });
     CROW_ROUTE(app, "/residency-report.html")([] { return webPage("web/residency-report.html"); });
+    CROW_ROUTE(app, "/household")([] {
+        crow::response redirect(302);
+        redirect.set_header("Location", "/household/index.html");
+        return redirect;
+    });
     CROW_ROUTE(app, "/household/index.html")([] { return webPage("web/household/index.html"); });
-    CROW_ROUTE(app, "/household/style.css")([] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
-    CROW_ROUTE(app, "/household/api.js")([] { return webPage("web/household/api.js", "text/javascript; charset=utf-8"); });
-    CROW_ROUTE(app, "/household/app.js")([] { return webPage("web/household/app.js", "text/javascript; charset=utf-8"); });
+    CROW_ROUTE(app, "/household/style.css")(
+        [] { return webPage("web/household/style.css", "text/css; charset=utf-8"); });
+    CROW_ROUTE(app, "/household/api.js")(
+        [] { return webPage("web/household/api.js", "text/javascript; charset=utf-8"); });
+    CROW_ROUTE(app, "/household/app.js")(
+        [] { return webPage("web/household/app.js", "text/javascript; charset=utf-8"); });
     registerFeeRoutes(app, fees, sessionToken);
     registerInvoiceRoutes(app, invoices, sessionToken);
     registerContributionRoutes(app, contributions, sessionToken);
@@ -209,8 +229,8 @@ int main()
         }
     });
 
-    CROW_ROUTE(app, "/api/auth/login").methods(crow::HTTPMethod::POST)(
-        [&auth](const crow::request& request) {
+    CROW_ROUTE(app, "/api/auth/login")
+        .methods(crow::HTTPMethod::POST)([&auth](const crow::request& request) {
             try {
                 if (request.body.size() > 4096 ||
                     !request.get_header_value("Content-Type").starts_with("application/json")) {
@@ -226,14 +246,19 @@ int main()
                                                std::string(body["password"].s()));
                 if (result.status_code != 200 || !result.session) {
                     if (result.locked_until) {
-                        return jsonResponse(result.status_code, result.message + " Mo khoa: " +
-                                            formatTimePoint(*result.locked_until));
+                        return jsonResponse(
+                            result.status_code,
+                            result.message + " Mo khoa: " + formatTimePoint(*result.locked_until));
                     }
                     return jsonResponse(result.status_code, result.message);
                 }
+                const auto prior_token = sessionToken(request);
+                if (!prior_token.empty() && prior_token != result.session_token) {
+                    auth.logout(prior_token);
+                }
                 auto response = sessionResponse(*result.session);
                 response.set_header("Set-Cookie", "session_id=" + result.session_token +
-                                    "; Path=/; HttpOnly; SameSite=Strict");
+                                                      "; Path=/; HttpOnly; SameSite=Strict");
                 return response;
             }
             catch (const std::exception&) {
@@ -260,20 +285,32 @@ int main()
     CROW_ROUTE(app, "/api/auth/profile")([&auth](const crow::request& request) {
         return profileResponse(auth, sessionToken(request));
     });
-    CROW_ROUTE(app, "/api/auth/profile").methods(crow::HTTPMethod::PUT)(
-        [&auth](const crow::request& request) {
-            const auto body = readAuthJson(request);
-            if (!body || body.size() != 3 || !hasText(body, "full_name") ||
-                !hasText(body, "phone") || !hasText(body, "email")) {
-                return jsonResponse(400, "Chỉ gửi họ tên, số điện thoại và email.");
+    CROW_ROUTE(app, "/api/auth/profile")
+        .methods(crow::HTTPMethod::PUT)([&auth](const crow::request& request) {
+            try {
+                const auto token = sessionToken(request);
+                const auto body = readAuthJson(request);
+                if (!body || body.size() != 3 || !hasText(body, "full_name") ||
+                    !hasText(body, "phone") || !hasText(body, "email")) {
+                    const auto access = auth.authorizeAction(token, Permission::ViewHousehold,
+                                                             std::chrono::system_clock::now());
+                    if (!access.success) {
+                        return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+                    }
+                    return jsonResponse(400, "Chỉ gửi họ tên, số điện thoại và email.");
+                }
+                return profileResponse(auth, token,
+                                       AccountContact{std::string{body["full_name"].s()},
+                                                      std::string{body["phone"].s()},
+                                                      std::string{body["email"].s()}});
             }
-            return profileResponse(auth, sessionToken(request), AccountContact{
-                std::string{body["full_name"].s()}, std::string{body["phone"].s()},
-                std::string{body["email"].s()}});
+            catch (const std::exception&) {
+                return serverError();
+            }
         });
 
-    CROW_ROUTE(app, "/api/auth/register").methods(crow::HTTPMethod::POST)(
-        [&auth](const crow::request& request) {
+    CROW_ROUTE(app, "/api/auth/register")
+        .methods(crow::HTTPMethod::POST)([&auth](const crow::request& request) {
             try {
                 const auto body = readAuthJson(request);
                 if (!body) {
@@ -283,16 +320,16 @@ int main()
                 if (!role) {
                     return jsonResponse(400, "Vui lòng chọn vai trò hợp lệ.");
                 }
-                for (const auto* field : {"full_name", "username", "phone", "password",
-                                          "confirmation", "code"}) {
+                for (const auto* field :
+                     {"full_name", "username", "phone", "password", "confirmation", "code"}) {
                     if (!hasText(body, field)) {
                         return jsonResponse(400, "Vui lòng nhập đủ thông tin đăng ký.");
                     }
                 }
-                const auto result = auth.registerAccount({std::string(body["full_name"].s()),
-                    std::string(body["username"].s()), std::string(body["phone"].s()),
-                    std::string(body["password"].s()), std::string(body["confirmation"].s()),
-                    *role, std::string(body["code"].s())});
+                const auto result = auth.registerAccount(
+                    {std::string(body["full_name"].s()), std::string(body["username"].s()),
+                     std::string(body["phone"].s()), std::string(body["password"].s()),
+                     std::string(body["confirmation"].s()), *role, std::string(body["code"].s())});
                 return jsonResponse(result.success ? 201 : errorCodeToHttpStatus(result.code),
                                     result.message);
             }
@@ -301,22 +338,29 @@ int main()
             }
         });
 
-    CROW_ROUTE(app, "/api/auth/registration-codes").methods(crow::HTTPMethod::POST)(
-        [&auth](const crow::request& request) {
+    CROW_ROUTE(app, "/api/auth/registration-codes")
+        .methods(crow::HTTPMethod::POST)([&auth](const crow::request& request) {
             try {
+                const auto token = sessionToken(request);
                 const auto body = readAuthJson(request);
                 const auto role = body ? registrationRole(body) : std::nullopt;
                 if (!role) {
+                    const auto access = auth.authorizeAction(token, Permission::ManageHousehold,
+                                                             std::chrono::system_clock::now());
+                    if (!access.success) {
+                        return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+                    }
                     return jsonResponse(400, "Vui lòng chọn vai trò hợp lệ.");
                 }
                 std::string code;
-                const auto result = auth.issueRegistrationCode(sessionToken(request), *role, code);
+                const auto result = auth.issueRegistrationCode(token, *role, code);
                 if (!result.success) {
                     return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
                 }
                 crow::json::wvalue output;
                 output["success"] = true;
                 output["data"]["code"] = std::move(code);
+                output["data"]["role"] = *role == Role::BQT ? "BQT" : "THU_QUY";
                 crow::response response(201, output.dump());
                 response.set_header("Content-Type", "application/json; charset=utf-8");
                 response.set_header("Cache-Control", "no-store");
@@ -327,21 +371,32 @@ int main()
             }
         });
 
-    CROW_ROUTE(app, "/api/auth/change-password").methods(crow::HTTPMethod::POST)(
-        [&auth](const crow::request& request) {
+    CROW_ROUTE(app, "/api/auth/change-password")
+        .methods(crow::HTTPMethod::POST)([&auth](const crow::request& request) {
             try {
+                const auto token = sessionToken(request);
                 const auto body = readAuthJson(request);
                 if (!body) {
+                    const auto access = auth.authorizeAction(token, Permission::ViewHousehold,
+                                                             std::chrono::system_clock::now());
+                    if (!access.success) {
+                        return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+                    }
                     return jsonResponse(400, "Yêu cầu đổi mật khẩu không hợp lệ.");
                 }
                 for (const auto* field : {"old_password", "new_password", "confirmation"}) {
                     if (!hasText(body, field)) {
+                        const auto access = auth.authorizeAction(token, Permission::ViewHousehold,
+                                                                 std::chrono::system_clock::now());
+                        if (!access.success) {
+                            return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+                        }
                         return jsonResponse(400, "Vui lòng nhập đủ thông tin đổi mật khẩu.");
                     }
                 }
-                const auto result = auth.changePassword(sessionToken(request),
-                    std::string(body["old_password"].s()), std::string(body["new_password"].s()),
-                    std::string(body["confirmation"].s()));
+                const auto result = auth.changePassword(
+                    token, std::string(body["old_password"].s()),
+                    std::string(body["new_password"].s()), std::string(body["confirmation"].s()));
                 return jsonResponse(errorCodeToHttpStatus(result.code), result.message);
             }
             catch (const std::exception&) {
@@ -349,12 +404,13 @@ int main()
             }
         });
 
-    CROW_ROUTE(app, "/api/auth/logout").methods(crow::HTTPMethod::POST)(
-        [&auth](const crow::request& request) {
+    CROW_ROUTE(app, "/api/auth/logout")
+        .methods(crow::HTTPMethod::POST)([&auth](const crow::request& request) {
             try {
                 const auto result = auth.logout(sessionToken(request));
                 auto response = jsonResponse(errorCodeToHttpStatus(result.code), result.message);
-                response.set_header("Set-Cookie", "session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+                response.set_header("Set-Cookie",
+                                    "session_id=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
                 return response;
             }
             catch (const std::exception&) {

@@ -20,7 +20,7 @@ std::optional<ReportPeriod> parseReportPeriod(std::string_view period)
         return std::nullopt;
     }
     const auto year_date = parseIsoDate(std::string{period.substr(0, 4)} + "-01-01");
-    if (!year_date || year_date->year < 1 || year_date->year > 9998) {
+    if (!year_date || year_date->year < 1900 || year_date->year > 2200) {
         return std::nullopt;
     }
     unsigned int month = 1;
@@ -46,14 +46,15 @@ std::optional<ReportPeriod> parseReportPeriod(std::string_view period)
 
 double FinancialReport::collectionRate() const
 {
-    return due_vnd > 0 ? 100.0 * static_cast<double>(collected_vnd) / static_cast<double>(due_vnd) : 0.0;
+    return due_vnd > 0 ? 100.0 * static_cast<double>(collected_vnd) / static_cast<double>(due_vnd)
+                       : 0.0;
 }
 
 Result FinancialReportService::read(std::string_view token, std::string_view period,
                                     FinancialReport& data) const
 {
-    const auto access = auth_.authorizeAction(token, Permission::ViewReport,
-                                              std::chrono::system_clock::now());
+    const auto access =
+        auth_.authorizeAction(token, Permission::ViewReport, std::chrono::system_clock::now());
     if (!access.success) {
         return access;
     }

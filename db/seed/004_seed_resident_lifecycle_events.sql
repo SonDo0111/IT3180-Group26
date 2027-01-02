@@ -23,7 +23,7 @@ SELECT r.id,
        'admin'
 FROM residents r
 WHERE r.apartment_code = '1502'
-  AND r.full_name = 'Nguyễn Bảo Nam'
+  AND r.full_name = 'Nguyễn Bảo Châu'
   AND NOT EXISTS (
       SELECT 1
       FROM resident_lifecycle_events e

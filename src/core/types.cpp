@@ -21,7 +21,79 @@ std::string trimCopy(std::string_view input)
     return std::string(input.substr(first, last - first));
 }
 
+std::optional<std::size_t> utf8CodepointCount(std::string_view input)
+{
+    if (input.find('\0') != std::string_view::npos) {
+        return std::nullopt;
+    }
+    std::size_t count = 0;
+    std::size_t i = 0;
+    while (i < input.size()) {
+        const unsigned char c = static_cast<unsigned char>(input[i]);
+        std::size_t width = 0;
+        std::uint32_t cp = 0;
+        if ((c & 0x80U) == 0) {
+            width = 1;
+            cp = c;
+        }
+        else if ((c & 0xE0U) == 0xC0U) {
+            width = 2;
+            cp = c & 0x1FU;
+        }
+        else if ((c & 0xF0U) == 0xE0U) {
+            width = 3;
+            cp = c & 0x0FU;
+        }
+        else if ((c & 0xF8U) == 0xF0U) {
+            width = 4;
+            cp = c & 0x07U;
+        }
+        else {
+            return std::nullopt;
+        }
+        if (i + width > input.size()) {
+            return std::nullopt;
+        }
+        for (std::size_t j = 1; j < width; ++j) {
+            const unsigned char cc = static_cast<unsigned char>(input[i + j]);
+            if ((cc & 0xC0U) != 0x80U) {
+                return std::nullopt;
+            }
+            cp = (cp << 6) | (cc & 0x3FU);
+        }
+        if ((width == 2 && cp < 0x80U) || (width == 3 && cp < 0x800U) ||
+            (width == 4 && (cp < 0x10000U || cp > 0x10FFFFU)) || (cp >= 0xD800U && cp <= 0xDFFFU)) {
+            return std::nullopt;
+        }
+        i += width;
+        ++count;
+    }
+    return count;
+}
+
 namespace {
+
+void appendUtf8Codepoint(std::string& out, std::uint32_t cp)
+{
+    if (cp <= 0x7FU) {
+        out.push_back(static_cast<char>(cp));
+    }
+    else if (cp <= 0x7FFU) {
+        out.push_back(static_cast<char>(0xC0U | ((cp >> 6) & 0x1FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+    else if (cp <= 0xFFFFU) {
+        out.push_back(static_cast<char>(0xE0U | ((cp >> 12) & 0x0FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+    else if (cp <= 0x10FFFFU) {
+        out.push_back(static_cast<char>(0xF0U | ((cp >> 18) & 0x07U)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 12) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | ((cp >> 6) & 0x3FU)));
+        out.push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
+    }
+}
 
 char foldVietnameseCodepoint(std::uint32_t cp)
 {
@@ -228,18 +300,25 @@ std::string normalizeVietnameseFold(std::string_view input)
             continue;
         }
 
-        char folded = foldVietnameseCodepoint(cp);
-        if (folded == '\0') {
-            continue;
-        }
-        if (std::isspace(static_cast<unsigned char>(folded))) {
+        // Collapse Unicode non-breaking space and ASCII control/whitespace
+        if (cp == 0x00A0 || (cp < 128 && std::isspace(static_cast<unsigned char>(cp)))) {
             if (!prev_space) {
                 out.push_back(' ');
                 prev_space = true;
             }
+            continue;
+        }
+        if (cp < 0x20 || cp == 0x7F || cp == 0x200B || cp == 0xFEFF) {
+            continue;
+        }
+
+        char folded = foldVietnameseCodepoint(cp);
+        if (folded != '\0') {
+            out.push_back(folded);
+            prev_space = false;
         }
         else {
-            out.push_back(folded);
+            appendUtf8Codepoint(out, cp);
             prev_space = false;
         }
     }
@@ -354,13 +433,10 @@ YmdDate getCurrentDate(TimePoint now)
     const auto local_day = floor<days>(now + hours{7});
     const year_month_day date{local_day};
 
-    return YmdDate{
-        static_cast<int>(date.year()),
-        static_cast<int>(static_cast<unsigned>(date.month())),
-        static_cast<int>(static_cast<unsigned>(date.day()))
-    };
+    return YmdDate{static_cast<int>(date.year()),
+                   static_cast<int>(static_cast<unsigned>(date.month())),
+                   static_cast<int>(static_cast<unsigned>(date.day()))};
 }
-
 
 std::string formatTimePoint(TimePoint tp)
 {

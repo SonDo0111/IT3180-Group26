@@ -20,8 +20,7 @@ crow::response respond(const Result& result, std::optional<crow::json::wvalue> d
     return response;
 }
 
-template<typename Action>
-crow::response handle(Action action)
+template <typename Action> crow::response handle(Action action)
 {
     try {
         return action();
@@ -69,6 +68,7 @@ crow::json::wvalue receiptJson(const Receipt& receipt)
     row["id"] = receipt.id;
     row["invoice_id"] = receipt.invoice_id;
     row["apartment_code"] = receipt.apartment_code;
+    row["head_name"] = receipt.head_name;
     row["period"] = receipt.period;
     row["amount_vnd"] = receipt.amount_vnd;
     row["applied_vnd"] = receipt.applied_vnd;
@@ -138,21 +138,29 @@ std::optional<PaymentRequest> readPayment(const crow::json::rvalue& body)
 void registerInvoiceRoutes(crow::SimpleApp& app, InvoiceService& service,
                            std::string (*sessionToken)(const crow::request&))
 {
-    CROW_ROUTE(app, "/api/invoices/generate").methods(crow::HTTPMethod::POST)(
-        [&service, sessionToken](const crow::request& request) {
+    CROW_ROUTE(app, "/api/invoices/generate")
+        .methods(crow::HTTPMethod::POST)([&service, sessionToken](const crow::request& request) {
             return handle([&] {
+                const auto token = sessionToken(request);
                 if (request.body.size() > 1024 ||
                     !request.get_header_value("Content-Type").starts_with("application/json")) {
+                    const auto access = service.authorizeWrite(token);
+                    if (!access.success) {
+                        return respond(access);
+                    }
                     return respond(Result::fail("Yêu cầu lập thông báo phí không hợp lệ."));
                 }
                 const auto body = crow::json::load(request.body);
                 if (!body || body.t() != crow::json::type::Object || !body.has("period") ||
                     body["period"].t() != crow::json::type::String) {
+                    const auto access = service.authorizeWrite(token);
+                    if (!access.success) {
+                        return respond(access);
+                    }
                     return respond(Result::fail("Vui lòng chọn kỳ thu."));
                 }
                 InvoiceGeneration stats;
-                const auto result = service.generate(sessionToken(request),
-                                                      std::string(body["period"].s()), stats);
+                const auto result = service.generate(token, std::string(body["period"].s()), stats);
                 if (!result.success) {
                     return respond(result);
                 }
@@ -194,15 +202,21 @@ void registerInvoiceRoutes(crow::SimpleApp& app, InvoiceService& service,
             });
         });
 
-    CROW_ROUTE(app, "/api/invoices/<int>/payments").methods(crow::HTTPMethod::POST)(
-        [&service, sessionToken](const crow::request& request, std::int64_t id) {
+    CROW_ROUTE(app, "/api/invoices/<int>/payments")
+        .methods(crow::HTTPMethod::POST)([&service, sessionToken](const crow::request& request,
+                                                                  std::int64_t id) {
             return handle([&] {
+                const auto token = sessionToken(request);
                 const auto payment = readPayment(readObject(request));
                 if (!payment) {
+                    const auto access = service.authorizeWrite(token);
+                    if (!access.success) {
+                        return respond(access);
+                    }
                     return respond(Result::fail("Nhập số tiền nguyên dương và mã yêu cầu hợp lệ."));
                 }
                 PaymentOutcome outcome;
-                const auto result = service.recordPayment(sessionToken(request), id, *payment, outcome);
+                const auto result = service.recordPayment(token, id, *payment, outcome);
                 if (!result.success && outcome.excess_vnd == 0) {
                     return respond(result);
                 }
@@ -228,7 +242,8 @@ void registerInvoiceRoutes(crow::SimpleApp& app, InvoiceService& service,
         [&service, sessionToken](const crow::request& request, const std::string& apartment) {
             return handle([&] {
                 std::vector<Receipt> receipts;
-                const auto result = service.householdReceipts(sessionToken(request), apartment, receipts);
+                const auto result =
+                    service.householdReceipts(sessionToken(request), apartment, receipts);
                 return result.success ? respond(result, receiptsJson(receipts)) : respond(result);
             });
         });
@@ -247,16 +262,23 @@ void registerInvoiceRoutes(crow::SimpleApp& app, InvoiceService& service,
             });
         });
 
-    CROW_ROUTE(app, "/api/receipts/<int>/void").methods(crow::HTTPMethod::POST)(
-        [&service, sessionToken](const crow::request& request, std::int64_t id) {
-            return handle([&] {
-                const auto body = readObject(request);
-                if (!body || !body.has("reason") || body["reason"].t() != crow::json::type::String) {
-                    return respond(Result::fail("Nhập lý do hủy biên lai."));
-                }
-                return respond(service.voidReceipt(sessionToken(request), id, std::string(body["reason"].s())));
+    CROW_ROUTE(app, "/api/receipts/<int>/void")
+        .methods(crow::HTTPMethod::POST)(
+            [&service, sessionToken](const crow::request& request, std::int64_t id) {
+                return handle([&] {
+                    const auto token = sessionToken(request);
+                    const auto body = readObject(request);
+                    if (!body || !body.has("reason") ||
+                        body["reason"].t() != crow::json::type::String) {
+                        const auto access = service.authorizeWrite(token);
+                        if (!access.success) {
+                            return respond(access);
+                        }
+                        return respond(Result::fail("Nhập lý do hủy biên lai."));
+                    }
+                    return respond(service.voidReceipt(token, id, std::string(body["reason"].s())));
+                });
             });
-        });
 }
 
 } // namespace it3180
