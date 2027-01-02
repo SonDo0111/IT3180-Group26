@@ -150,6 +150,13 @@ void testUs03Scenarios()
         t0 + 1min);
     assert(s6.success);
 
+    // Changing immutable apartment_code during updateHousehold fails with 400
+    Result s6_wrong_apt = hh_service.updateHousehold(
+        token, "1205",
+        HouseholdInput{"1206", "12", "85.0", "Nguyen Van An", "0988777666", "2025-02-01"},
+        t0 + 1min);
+    assert(!s6_wrong_apt.success && s6_wrong_apt.code == ErrorCode::kInvalidInput);
+
     auto history = hh_service.getChangeHistory("1205");
     assert(history.size() == 1);
     assert(history[0].changed_by == "bqt_admin");
@@ -224,12 +231,23 @@ void testUs04Scenarios()
         token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", ""}, today, t0);
     assert(!s5_adult_empty.success);
 
-    // US-04 Scenario 6: Adding a second head of household ("Chu ho") fails (409 Conflict)
+    // US-04 Scenario 6: Adding a second head of household ("Chu ho" / UTF-8 "CHỦ HỘ" / "Chu hộ")
+    // fails (409 Conflict)
     Result s6 = hh_service.addResident(
         token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chu ho", "001084098765"},
         today, t0);
     assert(!s6.success);
     assert(s6.code == ErrorCode::kConflict);
+
+    Result s6_utf8_upper = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "CHỦ HỘ", "001084098765"},
+        today, t0);
+    assert(!s6_utf8_upper.success && s6_utf8_upper.code == ErrorCode::kConflict);
+
+    Result s6_mixed = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chu hộ", "001084098765"},
+        today, t0);
+    assert(!s6_mixed.success && s6_mixed.code == ErrorCode::kConflict);
 
     // US-04 Scenario 7: Birth date in the future fails
     Result s7 = hh_service.addResident(
@@ -326,10 +344,100 @@ void testApiContractController()
     std::uint64_t res_id = r_list_res.data->at(0).resident_id;
     auto r_upd_res = controller.handleUpdateResident(
         "tok_bqt", res_id,
-        ResidentInput{"Le Van Dung", "1981-01-15", "Nam", "Chu ho", "001081000902"}, today, t0);
+        ResidentInput{"Le Van Dung Moi", "1981-01-15", "Nam", "Chu ho", "001081000902"}, today, t0);
     assert(r_upd_res.status_code == 200);
+    // Syncs household head_name when residing head's full_name is updated
+    assert(controller.handleGetHousehold("tok_bqt", "0901", t0).data->head_name ==
+           "Le Van Dung Moi");
 
     std::cout << "[PASS] API Contract: All US-03 & US-04 endpoints & HTTP statuses passed.\n";
+}
+
+void testBusinessLogicRegressions()
+{
+    FakeSessionAuthorizer auth;
+    auth.addSession("tok_bqt", "bqt_admin", Role::BQT);
+    InMemoryHouseholdRepository repo;
+    HouseholdService service(auth, repo);
+    const TimePoint t0 = std::chrono::system_clock::now();
+    const YmdDate today{2026, 11, 26};
+
+    // "Chú họ" must not be misclassified as "Chủ hộ"
+    assert(HouseholdService::isHeadRelation("Chủ hộ"));
+    assert(HouseholdService::isHeadRelation("CHỦ HỘ"));
+    assert(HouseholdService::isHeadRelation("Chu ho"));
+    assert(HouseholdService::isHeadRelation("Chu hộ"));
+    assert(!HouseholdService::isHeadRelation("Chú họ"));
+    assert(!HouseholdService::isHeadRelation("CHÚ HỌ"));
+
+    // Integer overflow on floor and out-of-range area_m2 return InvalidInput instead of throwing
+    assert(service
+               .createHousehold("tok_bqt",
+                                HouseholdInput{"1401", "99999999999999", "60", "Tran A",
+                                               "0912345678", "2025-01-01"},
+                                t0)
+               .code == ErrorCode::kInvalidInput);
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "0.004", "Tran A", "0912345678", "2025-01-01"}, t0)
+               .code == ErrorCode::kInvalidInput);
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "1000000", "Tran A", "0912345678", "2025-01-01"},
+                   t0)
+               .code == ErrorCode::kInvalidInput);
+
+    // Create household + add head resident ("Chủ hộ") syncs head_name + allow "Chú họ"
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "75.5", "Tran Van Cu", "0912345678", "2025-01-01"},
+                   t0)
+               .success);
+    assert(service
+               .addResident(
+                   "tok_bqt", "1401",
+                   ResidentInput{"Tran Van Moi", "1980-01-01", "Nam", "Chủ hộ", "001080001401"},
+                   today, t0)
+               .success);
+    assert(repo.findHouseholdByCode("1401")->head_name == "Tran Van Moi");
+
+    // Adding a resident with relation "Chú họ" succeeds alongside existing "Chủ hộ"
+    assert(service
+               .addResident(
+                   "tok_bqt", "1401",
+                   ResidentInput{"Tran Van Chu", "1975-05-05", "Nam", "Chú họ", "001075001402"},
+                   today, t0)
+               .success);
+
+    // Demoting the sole "Chủ hộ" while other residing members remain is blocked with kConflict
+    const auto residents = repo.findResidentsByApartment("1401");
+    std::uint64_t head_id = 0;
+    for (const auto& r : residents) {
+        if (HouseholdService::isHeadRelation(r.relation_to_head)) {
+            head_id = r.resident_id;
+        }
+    }
+    assert(head_id != 0);
+    assert(service
+               .updateResident(
+                   "tok_bqt", head_id,
+                   ResidentInput{"Tran Van Moi", "1980-01-01", "Nam", "Thành viên", "001080001401"},
+                   today, t0)
+               .code == ErrorCode::kConflict);
+
+    // Updating household head_name syncs the residing head resident's full_name
+    assert(service
+               .updateHousehold("tok_bqt", "1401",
+                                HouseholdInput{"1401", "14", "75.5", "Tran Van Cap Nhat",
+                                               "0912345678", "2025-01-01"},
+                                t0)
+               .success);
+    assert(repo.findResidentById(head_id)->full_name == "Tran Van Cap Nhat");
+
+    std::cout << "[PASS] Household business logic regressions passed.\n";
 }
 
 } // namespace
@@ -340,6 +448,7 @@ int main()
     testUs03Scenarios();
     testUs04Scenarios();
     testApiContractController();
+    testBusinessLogicRegressions();
     std::cout << "=== ALL US-03 & US-04 LAYERED & API UNIT TESTS PASSED ===\n";
     return 0;
 }

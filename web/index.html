@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BlueMoon Apartment — Auth Portal</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true">BM</span>
+                <div>
+                    <h1 class="brand-title">BlueMoon Apartment</h1>
+                    <p class="brand-subtitle">Administration &amp; Authentication</p>
+                </div>
+            </div>
+            <div id="health-pill" class="health-pill" role="status" aria-live="polite">
+                <span class="health-dot" aria-hidden="true"></span>
+                <span id="health-text">Checking server...</span>
+            </div>
+        </div>
+    </header>
+
+    <main class="container">
+        <div id="global-banner" class="banner hidden" role="alert" aria-live="polite"></div>
+
+        <!-- Shown while GET /api/auth/me runs -->
+        <section id="loading-view" class="card card-narrow center-text">
+            <p class="muted">Checking your session...</p>
+        </section>
+
+        <!-- Signed-out state: Sign in / Register -->
+        <section id="auth-view" class="card card-narrow hidden">
+            <div class="tabs" role="tablist" aria-label="Authentication mode">
+                <button id="tab-login" type="button" class="tab active" role="tab"
+                        aria-selected="true" aria-controls="login-panel">Sign in</button>
+                <button id="tab-register" type="button" class="tab" role="tab"
+                        aria-selected="false" aria-controls="register-panel">Register</button>
+            </div>
+
+            <div id="login-panel" role="tabpanel" aria-labelledby="tab-login">
+                <h2 class="section-title">Welcome back</h2>
+                <p class="section-hint">Sign in with your Building Board (BQT) or Treasurer account.</p>
+                <div id="login-alert" class="alert hidden" role="alert"></div>
+
+                <form id="login-form" class="form" novalidate>
+                    <div class="field">
+                        <label for="login-username">Username</label>
+                        <input id="login-username" name="username" type="text"
+                               autocomplete="username" placeholder="e.g. admin" required>
+                    </div>
+                    <div class="field">
+                        <label for="login-password">Password</label>
+                        <div class="password-wrap">
+                            <input id="login-password" name="password" type="password"
+                                   autocomplete="current-password" required>
+                            <button type="button" class="btn-ghost toggle-pw"
+                                    data-target="login-password" aria-label="Show password">Show</button>
+                        </div>
+                    </div>
+                    <button id="login-submit" type="submit" class="btn btn-primary btn-full">Sign in</button>
+                </form>
+            </div>
+
+            <div id="register-panel" class="hidden" role="tabpanel" aria-labelledby="tab-register">
+                <h2 class="section-title">Create staff account</h2>
+                <p class="section-hint">Requires an 8-character registration code issued by BQT.</p>
+                <div id="register-alert" class="alert hidden" role="alert"></div>
+
+                <form id="register-form" class="form" novalidate>
+                    <div class="field-row">
+                        <div class="field">
+                            <label for="reg-role">Role</label>
+                            <select id="reg-role" name="role" required>
+                                <option value="THU_QUY">THU_QUY (Treasurer)</option>
+                                <option value="BQT">BQT (Building Board)</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="reg-code">Registration code</label>
+                            <input id="reg-code" name="code" type="text" class="mono"
+                                   placeholder="ABCD-EFGH" autocomplete="off" required>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="reg-fullname">Full name</label>
+                        <input id="reg-fullname" name="full_name" type="text"
+                               autocomplete="name" placeholder="Nguyen Van A" required>
+                    </div>
+                    <div class="field-row">
+                        <div class="field">
+                            <label for="reg-username">Username</label>
+                            <input id="reg-username" name="username" type="text"
+                                   autocomplete="username" placeholder="letters, digits, . _ -" required>
+                        </div>
+                        <div class="field">
+                            <label for="reg-phone">Phone number</label>
+                            <input id="reg-phone" name="phone" type="tel"
+                                   autocomplete="tel" placeholder="0912345678" required>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="reg-password">Password</label>
+                        <div class="password-wrap">
+                            <input id="reg-password" name="password" type="password"
+                                   autocomplete="new-password" required>
+                            <button type="button" class="btn-ghost toggle-pw"
+                                    data-target="reg-password" aria-label="Show password">Show</button>
+                        </div>
+                        <p class="field-help">8–72 characters.</p>
+                    </div>
+                    <div class="field">
+                        <label for="reg-confirm">Confirm password</label>
+                        <input id="reg-confirm" name="confirmation" type="password"
+                               autocomplete="new-password" required>
+                    </div>
+                    <button id="register-submit" type="submit" class="btn btn-primary btn-full">Create account</button>
+                </form>
+            </div>
+        </section>
+
+        <!-- Signed-in state -->
+        <section id="dashboard-view" class="stack hidden">
+            <div class="card session-card">
+                <div class="session-meta">
+                    <p class="eyebrow">Signed in as</p>
+                    <div class="session-identity">
+                        <h2 id="session-username" class="session-name"></h2>
+                        <span id="session-role-badge" class="badge"></span>
+                    </div>
+                    <p class="muted small">Session expires after 30 minutes of inactivity or 8 hours total.</p>
+                </div>
+                <div class="session-actions">
+                    <button id="logout-btn" type="button" class="btn btn-secondary">Sign out</button>
+                </div>
+            </div>
+
+            <div class="dashboard-grid">
+                <article class="card">
+                    <h3 class="card-title">Change password</h3>
+                    <p class="section-hint">Updating your password signs out all active sessions for security.</p>
+                    <div id="pw-alert" class="alert hidden" role="alert"></div>
+
+                    <form id="change-pw-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="pw-old">Current password</label>
+                            <input id="pw-old" name="old_password" type="password"
+                                   autocomplete="current-password" required>
+                        </div>
+                        <div class="field">
+                            <label for="pw-new">New password</label>
+                            <div class="password-wrap">
+                                <input id="pw-new" name="new_password" type="password"
+                                       autocomplete="new-password" required>
+                                <button type="button" class="btn-ghost toggle-pw"
+                                        data-target="pw-new" aria-label="Show password">Show</button>
+                            </div>
+                            <p class="field-help">8–72 characters, different from your current password.</p>
+                        </div>
+                        <div class="field">
+                            <label for="pw-confirm">Confirm new password</label>
+                            <input id="pw-confirm" name="confirmation" type="password"
+                                   autocomplete="new-password" required>
+                        </div>
+                        <button id="pw-submit" type="submit" class="btn btn-primary">Update password</button>
+                    </form>
+                </article>
+
+                <!-- BQT only (hidden by JS for other roles; backend still enforces 403) -->
+                <article id="bqt-code-card" class="card hidden">
+                    <div class="card-title-row">
+                        <h3 class="card-title">Issue registration code</h3>
+                        <span class="badge badge-bqt">BQT only</span>
+                    </div>
+                    <p class="section-hint">Generate a single-use onboarding code (valid for 24 hours).</p>
+                    <div id="code-alert" class="alert hidden" role="alert"></div>
+
+                    <form id="issue-code-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="issue-role">Target role</label>
+                            <select id="issue-role" name="role">
+                                <option value="THU_QUY">THU_QUY (Treasurer)</option>
+                                <option value="BQT">BQT (Building Board)</option>
+                            </select>
+                        </div>
+                        <button id="issue-submit" type="submit" class="btn btn-primary">Generate one-time code</button>
+                    </form>
+
+                    <div id="issued-code-box" class="code-box hidden" aria-live="polite">
+                        <div class="code-box-header">
+                            <span class="eyebrow">One-time registration code</span>
+                            <span id="issued-role-badge" class="badge"></span>
+                        </div>
+                        <div class="code-display-row">
+                            <code id="issued-code-value" class="code-value"></code>
+                            <button id="copy-code-btn" type="button" class="btn btn-secondary btn-sm">Copy</button>
+                        </div>
+                        <p class="small muted">Expires at: <strong id="issued-expires-at"></strong></p>
+                        <p class="code-warning">Shown once only. Copy and share securely before leaving this page.</p>
+                    </div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <script src="/app.js"></script>
+</body>
+</html>

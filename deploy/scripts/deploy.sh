@@ -234,10 +234,21 @@ run_migrations() {
 
 run_seed() {
     warn "Loading db/seed/seed.sql (resets demo accounts/sessions)."
+    docker compose exec -T postgres rm -rf /tmp/bluemoon-seed
     docker compose cp "${ROOT_DIR}/db/seed" postgres:/tmp/bluemoon-seed
     docker compose exec -T postgres bash -c \
-        "cd /tmp/bluemoon-seed && psql -U '${POSTGRES_USER}' -d '${POSTGRES_DB}' -v ON_ERROR_STOP=1 -f seed.sql"
+        'cd /tmp/bluemoon-seed && psql -U "$1" -d "$2" -v ON_ERROR_STOP=1 -f seed.sql' \
+        _ "${POSTGRES_USER}" "${POSTGRES_DB}"
     ok "Seed data loaded."
+}
+
+seed_if_empty() {
+    local count
+    count="$(docker compose exec -T postgres psql -U "${POSTGRES_USER}" -d "${POSTGRES_DB}" -tAc "SELECT COUNT(*) FROM users;" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "${count}" == "0" ]]; then
+        log "Database has no user accounts yet; loading initial seed data..."
+        run_seed
+    fi
 }
 
 build_app() {
@@ -373,6 +384,7 @@ case "${cmd}" in
         load_env
         start_db
         run_migrations
+        seed_if_empty
         build_app
         start_server
         ;;
@@ -399,9 +411,19 @@ case "${cmd}" in
         run_tests
         ;;
     status)
-        ensure_docker
-        load_env
-        show_status
+        load_env_if_exists
+        if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+            show_status
+        else
+            warn "Docker daemon is not reachable; skipping container and migration checks."
+            echo "--- Server Health ---"
+            if curl -sf "http://127.0.0.1:${APP_PORT}/api/health"; then
+                echo ""
+                ok "API healthy on port ${APP_PORT}."
+            else
+                warn "Server not responding on http://127.0.0.1:${APP_PORT}/api/health."
+            fi
+        fi
         ;;
     down)
         load_env_if_exists

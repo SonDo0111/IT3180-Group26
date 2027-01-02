@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tài khoản · BlueMoon</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/login.html">
+                <span class="brand-mark" aria-hidden="true">BM</span>
+                <h1 class="brand-title">BlueMoon</h1>
+            </a>
+            <nav class="nav-links" aria-label="Điều hướng">
+                <a href="/login.html">Tổng quan</a>
+                <a href="/household/index.html">Hộ khẩu</a>
+                <a href="/fees.html">Khoản thu</a>
+                <a href="/invoices.html">Thông báo phí</a>
+                <a href="/reports.html">Báo cáo thu</a>
+                <a href="/contributions.html">Đóng góp</a>
+                <a id="nav-residency" href="/residency-report.html">Nhân khẩu</a>
+            </nav>
+            <div class="topbar-right">
+                <span class="topbar-account-link active" aria-current="page">
+                    <span id="topbar-username">Tài khoản</span>
+                    <span id="topbar-role" class="badge" hidden></span>
+                </span>
+                <button id="logout-btn" type="button" class="btn btn-secondary btn-sm">Đăng xuất</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container stack">
+        <div class="page-header">
+            <h2 class="page-title">Tài khoản</h2>
+        </div>
+
+        <div id="global-banner" class="banner hidden" role="alert" aria-live="polite" hidden></div>
+
+        <section id="loading-view" class="card center-text">
+            <p class="muted" style="margin: 0;">Đang tải...</p>
+        </section>
+
+        <div id="account-layout" class="settings-layout" hidden>
+            <nav class="settings-nav" aria-label="Cài đặt tài khoản">
+                <a id="link-profile" href="#/profile" data-page="profile">Hồ sơ cá nhân</a>
+                <a id="link-password" href="#/password" data-page="password">Đổi mật khẩu</a>
+                <a id="link-codes" href="#/codes" data-page="codes" hidden>Cấp mã đăng ký</a>
+            </nav>
+
+            <div class="settings-panel">
+                <section id="page-profile" class="card" hidden>
+                    <h3 class="card-title">Hồ sơ cá nhân</h3>
+                    <div id="profile-alert" class="alert hidden" role="alert" hidden></div>
+                    <form id="profile-form" class="form" novalidate>
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="profile-username">Tên đăng nhập</label>
+                                <input id="profile-username" type="text" readonly>
+                            </div>
+                            <div class="field">
+                                <label for="profile-role">Vai trò</label>
+                                <input id="profile-role" type="text" readonly>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="profile-full-name">Họ và tên *</label>
+                            <input
+                                id="profile-full-name"
+                                name="full_name"
+                                type="text"
+                                autocomplete="name"
+                                maxlength="120"
+                                required
+                            >
+                        </div>
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="profile-phone">Số điện thoại</label>
+                                <input
+                                    id="profile-phone"
+                                    name="phone"
+                                    type="tel"
+                                    autocomplete="tel"
+                                    pattern="0[0-9]{9}"
+                                    maxlength="10"
+                                    placeholder="0912345678"
+                                >
+                            </div>
+                            <div class="field">
+                                <label for="profile-email">Email</label>
+                                <input
+                                    id="profile-email"
+                                    name="email"
+                                    type="email"
+                                    autocomplete="email"
+                                    maxlength="254"
+                                    placeholder="ten@bluemoon.vn"
+                                >
+                            </div>
+                        </div>
+                        <div>
+                            <button id="profile-submit" type="submit" class="btn btn-primary" disabled>Lưu thay đổi</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section id="page-password" class="card" hidden>
+                    <h3 class="card-title">Đổi mật khẩu</h3>
+                    <div id="pw-alert" class="alert hidden" role="alert" hidden></div>
+                    <form id="change-pw-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="pw-old">Mật khẩu hiện tại</label>
+                            <input id="pw-old" name="old_password" type="password" autocomplete="current-password" required>
+                        </div>
+                        <div class="field">
+                            <label for="pw-new">Mật khẩu mới</label>
+                            <div class="password-wrap">
+                                <input id="pw-new" name="new_password" type="password" autocomplete="new-password" minlength="8" required>
+                                <button type="button" class="btn-ghost toggle-pw" data-target="pw-new" aria-label="Hiện mật khẩu">Hiện</button>
+                            </div>
+                            <p class="field-help">Tối thiểu 8 ký tự gồm chữ hoa, chữ thường, số.</p>
+                        </div>
+                        <div class="field">
+                            <label for="pw-confirm">Xác nhận mật khẩu mới</label>
+                            <input id="pw-confirm" name="confirmation" type="password" autocomplete="new-password" required>
+                        </div>
+                        <div>
+                            <button id="pw-submit" type="submit" class="btn btn-primary">Cập nhật mật khẩu</button>
+                        </div>
+                    </form>
+                </section>
+
+                <section id="page-codes" class="card" hidden>
+                    <div class="card-title-row">
+                        <h3 class="card-title">Cấp mã đăng ký</h3>
+                        <span class="badge badge-bqt">BQT</span>
+                    </div>
+                    <div id="code-alert" class="alert hidden" role="alert" hidden></div>
+                    <form id="issue-code-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="issue-role">Vai trò được cấp</label>
+                            <select id="issue-role" name="role">
+                                <option value="THU_QUY">Thủ quỹ</option>
+                                <option value="BQT">Ban quản trị</option>
+                            </select>
+                        </div>
+                        <div>
+                            <button id="issue-submit" type="submit" class="btn btn-primary">Tạo mã 8 ký tự</button>
+                        </div>
+                    </form>
+
+                    <div id="issued-code-box" class="code-box" aria-live="polite" hidden>
+                        <div class="code-box-header">
+                            <span class="eyebrow">Hiệu lực 24 giờ · Dùng 1 lần</span>
+                            <span id="issued-role-badge" class="badge"></span>
+                        </div>
+                        <div class="code-display-row">
+                            <code id="issued-code-value" class="code-value"></code>
+                            <button id="copy-code-btn" type="button" class="btn btn-secondary btn-sm">Sao chép</button>
+                        </div>
+                        <p class="code-warning">Mã chỉ hiển thị một lần duy nhất.</p>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        "use strict";
+
+        (() => {
+            const $ = (id) => document.getElementById(id);
+            const authChannel = typeof BroadcastChannel === "function" ? new BroadcastChannel("bluemoon-auth") : null;
+
+            let currentRole = null;
+            let initialProfile = null;
+            let lastIssuedRawCode = "";
+
+            const pages = {
+                profile: { section: $("page-profile"), link: $("link-profile") },
+                password: { section: $("page-password"), link: $("link-password") },
+                codes: { section: $("page-codes"), link: $("link-codes") },
+            };
+
+            function showAlert(node, kind, text) {
+                if (!node) return;
+                const prefix = node === $("global-banner") ? "banner" : "alert";
+                node.className = `${prefix} ${prefix}-${kind}`;
+                node.hidden = false;
+                node.textContent = text;
+            }
+
+            function clearAlert(node) {
+                if (!node) return;
+                const prefix = node === $("global-banner") ? "banner" : "alert";
+                node.className = `${prefix} hidden`;
+                node.hidden = true;
+                node.textContent = "";
+            }
+
+            function setBusy(button, busy, label) {
+                if (!button) return;
+                if (busy) {
+                    button.dataset.idleLabel = button.textContent;
+                    button.textContent = label;
+                    button.disabled = true;
+                } else {
+                    button.textContent = button.dataset.idleLabel || button.textContent;
+                    button.disabled = false;
+                }
+            }
+
+            function roleLabel(role) {
+                return role === "BQT" ? "Ban quản trị (BQT)" : "Thủ quỹ (THU_QUY)";
+            }
+
+            function applyRoleBadge(node, role) {
+                if (!node) return;
+                if (role === "BQT") {
+                    node.textContent = "BQT";
+                    node.className = "badge badge-bqt";
+                } else {
+                    node.textContent = "Thủ quỹ";
+                    node.className = "badge badge-thuquy";
+                }
+                node.hidden = false;
+            }
+
+            async function apiRequest(path, { method = "GET", body = null } = {}) {
+                const options = { method, credentials: "same-origin", headers: {} };
+                if (body !== null) {
+                    options.headers["Content-Type"] = "application/json";
+                    options.body = JSON.stringify(body);
+                }
+                let response;
+                try {
+                    response = await fetch(path, options);
+                } catch (_) {
+                    return {
+                        ok: false,
+                        status: 0,
+                        payload: { success: false, message: "Không thể kết nối máy chủ." },
+                    };
+                }
+                let payload;
+                try {
+                    payload = await response.json();
+                } catch (_) {
+                    payload = { success: false, message: `Phản hồi không hợp lệ (HTTP ${response.status}).` };
+                }
+                return { ok: response.ok, status: response.status, payload };
+            }
+
+            function resolvePage() {
+                const raw = location.hash.replace(/^#\/?/, "").split("?")[0];
+                if (raw === "password") return "password";
+                if (raw === "codes" && currentRole === "BQT") return "codes";
+                return "profile";
+            }
+
+            function renderRoute() {
+                const target = resolvePage();
+                if (location.hash !== `#/${target}`) {
+                    history.replaceState(null, "", `#/${target}`);
+                }
+                for (const [key, entry] of Object.entries(pages)) {
+                    const active = key === target;
+                    entry.section.hidden = !active;
+                    entry.link.classList.toggle("active", active);
+                    if (active) entry.link.setAttribute("aria-current", "page");
+                    else entry.link.removeAttribute("aria-current");
+                }
+            }
+
+            function syncProfileDirty() {
+                if (!initialProfile) return;
+                const dirty =
+                    $("profile-full-name").value.trim() !== initialProfile.full_name ||
+                    $("profile-phone").value.trim() !== initialProfile.phone ||
+                    $("profile-email").value.trim() !== initialProfile.email;
+                $("profile-submit").disabled = !dirty;
+            }
+
+            async function loadProfile() {
+                const res = await apiRequest("/api/auth/profile");
+                if (res.status === 401) {
+                    location.assign("/login.html");
+                    return;
+                }
+                if (!res.ok || !res.payload?.data) {
+                    showAlert($("profile-alert"), "error", res.payload?.message || "Không tải được hồ sơ.");
+                    return;
+                }
+                const p = res.payload.data;
+                initialProfile = {
+                    full_name: p.full_name || "",
+                    phone: p.phone || "",
+                    email: p.email || "",
+                };
+                $("profile-username").value = p.username || "";
+                $("profile-role").value = roleLabel(p.role);
+                $("profile-full-name").value = initialProfile.full_name;
+                $("profile-phone").value = initialProfile.phone;
+                $("profile-email").value = initialProfile.email;
+                $("profile-submit").disabled = true;
+            }
+
+            document.querySelectorAll(".toggle-pw").forEach((btn) => {
+                btn.addEventListener("click", () => {
+                    const target = $(btn.dataset.target);
+                    if (!target) return;
+                    const revealing = target.type === "password";
+                    target.type = revealing ? "text" : "password";
+                    btn.textContent = revealing ? "Ẩn" : "Hiện";
+                    btn.setAttribute("aria-label", revealing ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+                });
+            });
+
+            [$("profile-full-name"), $("profile-phone"), $("profile-email")].forEach((input) => {
+                input.addEventListener("input", syncProfileDirty);
+            });
+
+            $("profile-form").addEventListener("submit", async (event) => {
+                event.preventDefault();
+                clearAlert($("profile-alert"));
+                setBusy($("profile-submit"), true, "Đang lưu...");
+                const res = await apiRequest("/api/auth/profile", {
+                    method: "PUT",
+                    body: {
+                        full_name: $("profile-full-name").value.trim(),
+                        phone: $("profile-phone").value.trim(),
+                        email: $("profile-email").value.trim(),
+                    },
+                });
+                setBusy($("profile-submit"), false);
+                if (res.status === 401) {
+                    location.assign("/login.html");
+                    return;
+                }
+                if (res.ok) {
+                    showAlert($("profile-alert"), "success", res.payload?.message || "Đã lưu thông tin cá nhân.");
+                    await loadProfile();
+                } else {
+                    showAlert($("profile-alert"), "error", res.payload?.message || "Không thể lưu thông tin.");
+                }
+            });
+
+            $("change-pw-form").addEventListener("submit", async (event) => {
+                event.preventDefault();
+                clearAlert($("pw-alert"));
+                const data = Object.fromEntries(new FormData($("change-pw-form")));
+                if (data.new_password !== data.confirmation) {
+                    showAlert($("pw-alert"), "error", "Mật khẩu xác nhận không khớp.");
+                    return;
+                }
+                setBusy($("pw-submit"), true, "Đang cập nhật...");
+                const res = await apiRequest("/api/auth/change-password", {
+                    method: "POST",
+                    body: {
+                        old_password: data.old_password,
+                        new_password: data.new_password,
+                        confirmation: data.confirmation,
+                    },
+                });
+                setBusy($("pw-submit"), false);
+                if (res.status === 401) {
+                    location.assign("/login.html");
+                    return;
+                }
+                if (res.ok) {
+                    $("change-pw-form").reset();
+                    showAlert($("pw-alert"), "success", res.payload?.message || "Đổi mật khẩu thành công.");
+                } else {
+                    showAlert($("pw-alert"), "error", res.payload?.message || "Đổi mật khẩu thất bại.");
+                }
+            });
+
+            $("issue-code-form").addEventListener("submit", async (event) => {
+                event.preventDefault();
+                clearAlert($("code-alert"));
+                setBusy($("issue-submit"), true, "Đang tạo mã...");
+                const res = await apiRequest("/api/auth/registration-codes", {
+                    method: "POST",
+                    body: { role: $("issue-role").value },
+                });
+                setBusy($("issue-submit"), false);
+                if (res.status === 401) {
+                    location.assign("/login.html");
+                    return;
+                }
+                if (res.ok && res.payload?.data?.code) {
+                    lastIssuedRawCode = String(res.payload.data.code).trim();
+                    applyRoleBadge($("issued-role-badge"), res.payload.data.role || $("issue-role").value);
+                    $("issued-code-value").textContent = lastIssuedRawCode;
+                    $("issued-code-box").hidden = false;
+                    showAlert($("code-alert"), "success", res.payload?.message || "Đã tạo mã đăng ký.");
+                } else {
+                    showAlert($("code-alert"), "error", res.payload?.message || "Không thể tạo mã.");
+                }
+            });
+
+            $("copy-code-btn").addEventListener("click", async () => {
+                if (!lastIssuedRawCode) return;
+                try {
+                    await navigator.clipboard.writeText(lastIssuedRawCode);
+                    showAlert($("code-alert"), "success", "Đã sao chép mã đăng ký.");
+                } catch (_) {
+                    showAlert($("code-alert"), "info", `Mã đăng ký: ${lastIssuedRawCode}`);
+                }
+            });
+
+            $("logout-btn").addEventListener("click", async () => {
+                const btn = $("logout-btn");
+                setBusy(btn, true, "Đang đăng xuất...");
+                const res = await apiRequest("/api/auth/logout", { method: "POST" });
+                setBusy(btn, false);
+                if (!res.ok && res.status !== 401) {
+                    showAlert($("global-banner"), "error", res.payload?.message || "Không thể đăng xuất.");
+                    return;
+                }
+                if (authChannel) authChannel.postMessage({ type: "logout", message: "Bạn đã đăng xuất từ tab khác." });
+                location.assign("/login.html");
+            });
+
+            if (authChannel) {
+                authChannel.addEventListener("message", (event) => {
+                    if (event.data?.type === "logout") location.assign("/login.html");
+                });
+            }
+
+            window.addEventListener("hashchange", renderRoute);
+
+            (async () => {
+                const res = await apiRequest("/api/auth/me");
+                if (!res.ok || !res.payload?.data) {
+                    location.assign("/login.html");
+                    return;
+                }
+                const session = res.payload.data;
+                currentRole = session.role;
+                const isBqt = currentRole === "BQT";
+                $("topbar-username").textContent = session.username;
+                applyRoleBadge($("topbar-role"), currentRole);
+                $("nav-residency").hidden = !isBqt;
+                $("link-codes").hidden = !isBqt;
+
+                await loadProfile();
+                $("loading-view").hidden = true;
+                $("account-layout").hidden = false;
+                renderRoute();
+            })();
+        })();
+    </script>
+</body>
+</html>

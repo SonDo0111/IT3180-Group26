@@ -72,13 +72,13 @@ struct YmdDate {
 };
 
 std::string trimCopy(std::string_view input);
+std::optional<std::size_t> utf8CodepointCount(std::string_view input);
 std::string normalizeVietnameseFold(std::string_view input);
 bool isAllDigits(std::string_view input);
 std::optional<double> parseDoubleStrict(std::string_view input);
 std::optional<YmdDate> parseIsoDate(std::string_view iso_date);
 int calculateAgeYears(const YmdDate& birth_date, const YmdDate& current_date);
-YmdDate getCurrentDate(
-    TimePoint now = std::chrono::system_clock::now());
+YmdDate getCurrentDate(TimePoint now = std::chrono::system_clock::now());
 std::string formatTimePoint(TimePoint tp);
 bool hasPermission(Role role, Permission permission);
 std::string roleToString(Role role);

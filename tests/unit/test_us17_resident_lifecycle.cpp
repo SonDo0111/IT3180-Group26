@@ -51,8 +51,7 @@ void testCurrentDate()
     using namespace std::chrono;
 
     // 10/12/2026, 16:59 UTC = 23:59 in Vietnam.
-    const auto before_midnight =
-        sys_days{year{2026} / 12 / 10} + hours{16} + minutes{59};
+    const auto before_midnight = sys_days{year{2026} / 12 / 10} + hours{16} + minutes{59};
 
     // 10/12/2026, 17:00 UTC = 11/12/2026, 00:00 in Vietnam.
     const auto after_midnight = before_midnight + minutes{1};
@@ -62,7 +61,6 @@ void testCurrentDate()
 
     std::cout << "[PASS] Current date follows Vietnam timezone.\n";
 }
-
 
 void testUs17Scenarios()
 {
@@ -112,6 +110,15 @@ void testUs17Scenarios()
     assert(residing_after_birth.size() == 4);
     assert(residing_after_birth.back().cccd.empty());
 
+    // Adult (>= 14) cannot be registered via /births to bypass CCCD -> 400 Bad Request
+    auto s3_adult_birth = controller.handleRecordNewbornBirth(
+        "tok_bqt", "1601", NewbornInput{"Nguoi Lon", "1990-01-01", "Nam", "Em"}, today, t0);
+    assert(!s3_adult_birth.success && s3_adult_birth.status_code == 400);
+    // Uppercase UTF-8 "CHỦ HỘ" on newborn is also rejected -> 400 Bad Request
+    auto s3_head_birth = controller.handleRecordNewbornBirth(
+        "tok_bqt", "1601", NewbornInput{"Be Chu Ho", "2026-11-01", "Nam", "CHỦ HỘ"}, today, t0);
+    assert(!s3_head_birth.success && s3_head_birth.status_code == 400);
+
     // US-17 Scenario 4: Move-out or death date earlier than birth date or household move_in_date
     // -> 400 Bad Request
     auto s4_before_move_in = controller.handleRecordResidentMoveOut("tok_bqt", son_id, "2024-12-31",
@@ -137,8 +144,8 @@ void testUs17Scenarios()
     assert(move_out_forbidden.status_code == 403);
 
     // Authorized BQT must provide a destination address.
-    auto move_out_invalid = controller.handleRecordResidentMoveOut(
-        "tok_bqt", son_id, "2026-11-01", "", std::nullopt, t0);
+    auto move_out_invalid = controller.handleRecordResidentMoveOut("tok_bqt", son_id, "2026-11-01",
+                                                                   "", std::nullopt, t0);
 
     assert(!move_out_invalid.success);
     assert(move_out_invalid.status_code == 400);
@@ -151,7 +158,6 @@ void testUs17Scenarios()
 
     std::cout << "[PASS] Move-out authorization order verified.\n";
 
-
     // US-17 Scenario 1: Resident move-out changes status to kMovedOut and removes from residing
     // list -> 201 Created
     auto s1_move_out = controller.handleRecordResidentMoveOut(
@@ -159,8 +165,20 @@ void testUs17Scenarios()
     assert(s1_move_out.success && s1_move_out.status_code == 201);
     assert(service.getResidingResidents("1601").size() == 3);
 
-    // US-17 Scenario 5: Head of household moves out or dies while other residents remain ->
-    // requires designating new head (409 Conflict)
+    // Moved-out resident cannot be edited -> 409 Conflict
+    auto edit_moved_out = controller.handleUpdateResident(
+        "tok_bqt", son_id,
+        ResidentInput{"Hoang Minh Duc", "2005-11-05", "Nam", "Con", "001205099993"}, today, t0);
+    assert(!edit_moved_out.success && edit_moved_out.status_code == 409);
+
+    // US-17 Scenario 5: Head of household (even with UTF-8 uppercase "CHỦ HỘ") moves out or dies
+    // while other residents remain -> requires designating new head (409 Conflict)
+    assert(controller
+               .handleUpdateResident(
+                   "tok_bqt", head_id,
+                   ResidentInput{"Hoang Van Nam", "1980-03-10", "Nam", "CHỦ HỘ", "001080099991"},
+                   today, t0)
+               .status_code == 200);
     auto s5_no_new_head = controller.handleRecordResidentDeath("tok_bqt", head_id, "2026-11-15",
                                                                today, std::nullopt, t0);
     assert(!s5_no_new_head.success && s5_no_new_head.status_code == 409);
@@ -207,8 +225,7 @@ void testUs17Scenarios()
 
     std::cout << "[PASS] Household head transition completed.\n";
     // Regression: Only residing residents appear in the API list.
-    auto resident_list = controller.handleListResidents(
-        "tok_bqt", "1601", t0);
+    auto resident_list = controller.handleListResidents("tok_bqt", "1601", t0);
 
     assert(resident_list.success);
     assert(resident_list.status_code == 200);
@@ -225,14 +242,11 @@ void testUs17Scenarios()
     assert(repo.findResidentById(head_id).has_value());
     assert(repo.findResidentById(son_id).has_value());
 
-    assert(repo.findResidentById(head_id)->status ==
-           ResidentStatus::kDeceased);
+    assert(repo.findResidentById(head_id)->status == ResidentStatus::kDeceased);
 
-    assert(repo.findResidentById(son_id)->status ==
-           ResidentStatus::kMovedOut);
+    assert(repo.findResidentById(son_id)->status == ResidentStatus::kMovedOut);
 
     std::cout << "[PASS] Active resident list filtered correctly.\n";
-
 
     // US-17 Scenario 6: Query event history by resident shows event type, date occurred, and actor
     auto s6_events = controller.handleGetResidentLifecycleEvents("tok_bqt", head_id, t0);

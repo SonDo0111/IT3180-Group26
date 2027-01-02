@@ -1,23 +1,42 @@
 <!doctype html>
 <html lang="vi">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Quản lý hộ khẩu</title>
-    <link rel="stylesheet" href="style.css">
-</head>
-<body>
-    <header>
-        <h1>Quản lý chung cư</h1>
-        <nav>
-            <a class="btn ghost sm" href="/login.html">Trang chính</a>
-            <span id="role" hidden></span>
-            <button id="out" class="btn ghost sm" type="button">Đăng xuất</button>
-        </nav>
-    </header>
-    <main id="app"></main>
-    <div id="toast"></div>
-    <script src="api.js"></script>
-    <script src="app.js"></script>
-</body>
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Hộ khẩu · BlueMoon</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <header>
+            <div class="topbar-inner">
+                <a class="brand" href="/login.html">
+                    <span class="brand-mark" aria-hidden="true">BM</span>
+                    <h1>BlueMoon</h1>
+                </a>
+                <nav aria-label="Điều hướng">
+                    <a href="/login.html">Tổng quan</a>
+                    <span class="nav-current" aria-current="page">Hộ khẩu</span>
+                    <a href="/fees.html">Khoản thu</a>
+                    <a href="/invoices.html">Thông báo phí</a>
+                    <a href="/reports.html">Báo cáo thu</a>
+                    <a href="/contributions.html">Đóng góp</a>
+                    <a id="nav-residency" href="/residency-report.html"
+                        >Nhân khẩu</a
+                    >
+                </nav>
+                <div class="topbar-right">
+                    <a class="topbar-account-link" href="/account.html#/profile"
+                        >Tài khoản <span id="role" hidden></span
+                    ></a>
+                    <button id="out" class="btn ghost sm" type="button">
+                        Đăng xuất
+                    </button>
+                </div>
+            </div>
+        </header>
+        <main id="app"></main>
+        <div id="toast"></div>
+        <script src="api.js"></script>
+        <script src="app.js"></script>
+    </body>
 </html>

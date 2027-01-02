@@ -67,6 +67,8 @@ struct Household {
     std::string move_in_date{};
     HouseholdStatus status{HouseholdStatus::kActive};
     std::vector<Resident> residents{};
+    std::int64_t credit_balance_vnd{0};
+    std::string move_out_date{};
 };
 
 // US-05: Temporary Stay / Temporary Absence
