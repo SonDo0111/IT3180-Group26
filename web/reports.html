@@ -4,27 +4,32 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Báo cáo thu và công nợ | BlueMoon</title>
+    <link rel="stylesheet" href="/household/style.css">
     <style>
-        [hidden] { display: none !important; }
-        body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        main { max-width: 1060px; margin: 32px auto; padding: 24px; background: white; }
-        form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
-        label { display: grid; gap: 4px; }
-        input, select, button { padding: 8px; font: inherit; }
-        .totals { display: flex; gap: 24px; flex-wrap: wrap; }
-        .totals dt { color: #40516b; }
-        .totals dd { margin: 6px 0 0; font-weight: 700; }
-        .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { text-align: left; padding: 10px; border-bottom: 1px solid #dbe3ee; }
-        .overdue { color: #a32618; font-weight: 650; }
+        #revenue td:nth-child(n+2), #debts td:nth-child(5), #debts td:nth-child(7) { text-align: right; white-space: nowrap; }
+        #rate-bar { height: 8px; margin-top: 20px; border-radius: 4px; background: #e3e8f4; overflow: hidden; }
+        #rate-bar span { display: block; height: 100%; background: var(--ok); }
+        #year { width: 110px; }
     </style>
+    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
 </head>
-<body>
+<body class="app">
+<aside class="side">
+    <div class="brand"><span class="moon"></span>BlueMoon</div>
+    <nav aria-label="Các trang">
+        <a href="/login.html">Trang chính</a>
+        <a href="/household/index.html">Hộ khẩu và nhân khẩu</a>
+        <a href="/fees.html">Danh mục khoản thu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/reports.html" aria-current="page">Báo cáo thu và công nợ</a>
+        <a href="/contributions.html">Đóng góp tự nguyện</a>
+        <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
+    </nav>
+    <div class="me"><span id="role"></span><button id="out" type="button">Đăng xuất</button></div>
+</aside>
 <main>
-    <a href="/login.html">Về màn hình chính</a>
-    <h1>Báo cáo thu và công nợ</h1>
-    <form id="filters">
+    <div class="top"><h1>Báo cáo thu và công nợ</h1></div>
+    <form id="filters" class="bar">
         <label>Phạm vi
             <select id="scope">
                 <option value="month">Theo tháng</option>
@@ -40,35 +45,55 @@
                 <option value="3">Quý 3</option><option value="4">Quý 4</option>
             </select>
         </label>
-        <button type="submit">Xem báo cáo</button>
-        <button id="export" type="button" disabled>Xuất CSV</button>
+        <button class="btn" type="submit">Xem báo cáo</button>
+        <button id="export" class="btn ghost" type="button" disabled>Xuất CSV</button>
     </form>
-    <p id="notice" role="status"></p>
+    <p id="notice" class="note" role="status"></p>
     <section id="report" hidden>
+        <div class="card">
         <h2 id="report-period">Tổng quan</h2>
-        <dl class="totals">
-            <div><dt>Tổng phải thu</dt><dd id="due"></dd></div>
+        <dl class="figs">
+            <div class="main"><dt>Tổng phải thu</dt><dd id="due"></dd></div>
             <div><dt>Tổng đã thu</dt><dd id="collected"></dd></div>
             <div><dt>Tỷ lệ thu</dt><dd id="rate"></dd></div>
         </dl>
+        <div id="rate-bar"><span></span></div>
+        </div>
+        <div class="card">
         <h2 id="revenue-title">Theo khoản thu</h2>
-        <p id="no-revenue" hidden>Không có thông báo phí trong kỳ này.</p>
-        <div class="table-wrap">
+        <p id="no-revenue" class="empty" hidden>Không có thông báo phí trong kỳ này.</p>
+        <div>
             <table aria-labelledby="revenue-title">
-                <thead><tr><th>Khoản thu</th><th>Phải thu</th><th>Đã thu</th></tr></thead>
+                <thead><tr><th>Khoản thu</th><th class="r">Phải thu</th><th class="r">Đã thu</th></tr></thead>
                 <tbody id="revenue"></tbody>
             </table>
         </div>
+        </div>
+        <div class="card">
         <h2 id="debt-title">Công nợ theo hộ và kỳ</h2>
-        <p id="no-debts" hidden>Không còn công nợ trong phạm vi đã chọn.</p>
-        <div class="table-wrap">
+        <p id="no-debts" class="empty" hidden>Không còn công nợ trong phạm vi đã chọn.</p>
+        <div>
             <table aria-labelledby="debt-title">
-                <thead><tr><th>Căn hộ</th><th>Chủ hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Còn nợ</th><th>Trạng thái</th><th>Ngày quá hạn</th></tr></thead>
+                <thead><tr><th>Căn hộ</th><th>Chủ hộ</th><th>Kỳ</th><th>Hạn nộp</th><th class="r">Còn nợ</th><th>Trạng thái</th><th class="r">Số ngày quá hạn</th></tr></thead>
                 <tbody id="debts"></tbody>
             </table>
         </div>
+        </div>
     </section>
 </main>
+<script>
+    fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+        if (!me) return;
+        sessionStorage.setItem('role', me.data.role);
+        document.documentElement.dataset.role = me.data.role;
+        document.getElementById('role').textContent = me.data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
+    }).catch(() => {});
+    document.getElementById('out').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (error) {}
+        sessionStorage.clear();
+        location.href = '/login.html';
+    });
+</script>
 <script>
     const find = (id) => document.getElementById(id);
     const filters = find('filters');
@@ -84,6 +109,19 @@
     month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     quarter.value = Math.floor(now.getMonth() / 3) + 1;
     let current = null;
+
+    const day = (value) => value.split('-').reverse().join('/');
+    function pill(cell, text, kind = '') {
+        const tag = document.createElement('span');
+        tag.className = `pill ${kind}`;
+        tag.textContent = text;
+        cell.replaceChildren(tag);
+    }
+
+    function say(text, kind = 'info') {
+        notice.textContent = text;
+        notice.className = `note ${kind}`;
+    }
 
     function showField(id, input, show) {
         find(id).hidden = !show;
@@ -103,10 +141,11 @@
     }
 
     function render(report) {
-        find('report-period').textContent = `Tổng quan ${report.period}`;
+        find('report-period').textContent = `Tổng quan kỳ ${day(report.period)}`;
         find('due').textContent = money.format(report.due_vnd);
         find('collected').textContent = money.format(report.collected_vnd);
         find('rate').textContent = `${report.collection_rate.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
+        find('rate-bar').firstElementChild.style.width = `${Math.min(100, report.collection_rate)}%`;
         const fees = find('revenue');
         const debts = find('debts');
         fees.replaceChildren();
@@ -114,9 +153,11 @@
         for (const fee of report.revenue) cells(fees, [fee.fee_name, money.format(fee.due_vnd), money.format(fee.collected_vnd)]);
         for (const debt of report.debts) {
             const status = debt.status === 'PARTIAL' ? 'Nộp một phần' : 'Chưa nộp';
-            const row = cells(debts, [debt.apartment_code, debt.head_name, debt.period, debt.due_date,
-                money.format(debt.outstanding_vnd), debt.overdue_days > 0 ? `${status} · Quá hạn` : status, debt.overdue_days]);
-            if (debt.overdue_days > 0) row.cells[5].classList.add('overdue');
+            const row = cells(debts, [debt.apartment_code, debt.head_name, day(debt.period), day(debt.due_date),
+                money.format(debt.outstanding_vnd), '', debt.overdue_days || '']);
+            row.cells[0].className = 'code';
+            pill(row.cells[5], debt.overdue_days > 0 ? `${status}, quá hạn` : status,
+                debt.overdue_days > 0 ? 'bad' : 'warn');
         }
         find('no-revenue').hidden = report.revenue.length > 0;
         find('no-debts').hidden = report.debts.length > 0;
@@ -131,7 +172,7 @@
         const button = filters.querySelector('button[type="submit"]');
         button.disabled = true;
         exportButton.disabled = true;
-        notice.textContent = 'Đang tải báo cáo…';
+        say('Đang tải báo cáo…');
         try {
             const response = await fetch('/api/reports/summary?' + new URLSearchParams({ period }), { credentials: 'same-origin' });
             if (response.status === 401) { location.assign('/login.html'); return; }
@@ -139,8 +180,8 @@
             if (!response.ok) throw new Error(result.message);
             current = result.data;
             render(current);
-            notice.textContent = '';
-        } catch (error) { notice.textContent = error.message; }
+            say('');
+        } catch (error) { say(error.message, 'bad'); }
         finally { button.disabled = false; exportButton.disabled = !current; }
     }
 

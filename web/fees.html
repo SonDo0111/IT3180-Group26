@@ -4,66 +4,90 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Danh mục khoản thu | BlueMoon</title>
+    <link rel="stylesheet" href="/household/style.css">
     <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        main { max-width: 1060px; margin: 32px auto; padding: 24px; background: white; }
-        form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-        label { display: grid; gap: 4px; }
-        input, select, button { font: inherit; padding: 8px; }
-        button { cursor: pointer; }
-        th, td { padding: 10px; border-bottom: 1px solid #dbe3ee; text-align: left; }
-        table { width: 100%; border-collapse: collapse; }
-        .table-wrap { overflow-x: auto; }
-        .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-        #message { min-height: 1.5em; }
+        #create { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); align-items: end; }
+        #items td:first-child { min-width: 130px; }
+        #history-empty:not([hidden]) + table { display: none; }
+        #items td:nth-child(5), #history-items td:nth-child(-n+2) { text-align: right; white-space: nowrap; }
     </style>
+    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
 </head>
-<body>
+<body class="app">
+<aside class="side">
+    <div class="brand"><span class="moon"></span>BlueMoon</div>
+    <nav aria-label="Các trang">
+        <a href="/login.html">Trang chính</a>
+        <a href="/household/index.html">Hộ khẩu và nhân khẩu</a>
+        <a href="/fees.html" aria-current="page">Danh mục khoản thu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/reports.html">Báo cáo thu và công nợ</a>
+        <a href="/contributions.html">Đóng góp tự nguyện</a>
+        <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
+    </nav>
+    <div class="me"><span id="role"></span><button id="out" type="button">Đăng xuất</button></div>
+</aside>
 <main>
-    <a href="/login.html">Về màn hình chính</a>
-    <h1>Danh mục khoản thu</h1>
-    <h2>Thêm khoản thu</h2>
-    <form id="create">
-        <label>Tên khoản thu <input name="name" maxlength="120" required></label>
-        <label>Loại <select name="category" required>
-            <option value="MANDATORY">Bắt buộc</option><option value="VOLUNTARY">Tự nguyện</option>
-        </select></label>
-        <label>Chu kỳ <select name="cycle" required>
-            <option value="MONTHLY">Hàng tháng</option><option value="CAMPAIGN">Theo đợt</option>
-        </select></label>
-        <label>Cách tính <select name="calculation" required>
-            <option value="AREA">Theo m²</option><option value="VEHICLE">Theo xe</option>
-            <option value="FIXED">Cố định theo hộ</option>
-        </select></label>
-        <label>Đơn giá (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
-        <button type="submit">Thêm khoản thu</button>
-    </form>
-    <p id="message" role="status"></p>
-    <div class="table-wrap">
+    <div class="top"><h1>Danh mục khoản thu</h1></div>
+    <p id="message" class="note" role="status"></p>
+    <div class="card">
         <table aria-label="Các khoản thu">
-            <thead><tr><th>Tên</th><th>Loại</th><th>Chu kỳ</th><th>Cách tính</th><th>Đơn giá</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
+            <thead><tr><th>Tên</th><th>Loại</th><th>Chu kỳ</th><th>Cách tính</th><th class="r">Đơn giá</th><th>Trạng thái</th><th></th></tr></thead>
             <tbody id="items"></tbody>
         </table>
     </div>
-    <section id="history" hidden>
+    <section id="history" class="card" hidden>
         <h2 id="history-title">Lịch sử đơn giá</h2>
-        <p id="history-empty" hidden>Khoản thu chưa có lần đổi giá nào.</p>
+        <p id="history-empty" class="empty" hidden>Khoản thu chưa có lần đổi giá nào.</p>
         <table aria-labelledby="history-title">
-            <thead><tr><th>Giá cũ</th><th>Giá mới</th><th>Ngày hiệu lực</th><th>Người sửa</th></tr></thead>
+            <thead><tr><th class="r">Giá cũ</th><th class="r">Giá mới</th><th>Ngày hiệu lực</th><th>Người sửa</th></tr></thead>
             <tbody id="history-items"></tbody>
         </table>
+    </section>
+    <section class="card">
+            <h2>Thêm khoản thu</h2>
+        <form id="create" class="grid">
+            <label class="fld">Tên khoản thu <input name="name" maxlength="120" required></label>
+            <label class="fld">Loại <select name="category" required>
+                <option value="MANDATORY">Bắt buộc</option><option value="VOLUNTARY">Tự nguyện</option>
+            </select></label>
+            <label class="fld">Chu kỳ <select name="cycle" required>
+                <option value="MONTHLY">Hàng tháng</option><option value="CAMPAIGN">Theo đợt</option>
+            </select></label>
+            <label class="fld">Cách tính <select name="calculation" required>
+                <option value="AREA">Theo m²</option><option value="VEHICLE">Theo xe</option>
+                <option value="FIXED">Cố định theo hộ</option>
+            </select></label>
+            <label class="fld">Đơn giá (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
+            <button class="btn" type="submit">Thêm khoản thu</button>
+        </form>
+        <p id="vehicle-hint" class="hint" hidden>Hệ thống chưa có dữ liệu xe. Khoản bắt buộc hàng tháng tính theo xe sẽ làm việc lập thông báo phí bị chặn.</p>
     </section>
 </main>
 <dialog id="price-dialog">
     <h2 id="price-title">Đổi đơn giá</h2>
     <form id="price-form">
-        <label>Đơn giá mới (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
-        <button type="submit">Lưu đơn giá</button>
-        <button id="cancel-price" type="button">Hủy</button>
+        <label class="fld">Đơn giá mới (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
+        <div class="acts">
+            <button id="cancel-price" class="btn ghost" type="button">Hủy</button>
+            <button class="btn" type="submit">Lưu đơn giá</button>
+        </div>
     </form>
-    <p id="price-error" role="alert"></p>
+    <p id="price-error" class="err" role="alert"></p>
 </dialog>
+<script>
+    fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+        if (!me) return;
+        sessionStorage.setItem('role', me.data.role);
+        document.documentElement.dataset.role = me.data.role;
+        document.getElementById('role').textContent = me.data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
+    }).catch(() => {});
+    document.getElementById('out').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (error) {}
+        sessionStorage.clear();
+        location.href = '/login.html';
+    });
+</script>
 <script>
     const labels = {
         MANDATORY: 'Bắt buộc', VOLUNTARY: 'Tự nguyện', MONTHLY: 'Hàng tháng', CAMPAIGN: 'Theo đợt',
@@ -92,6 +116,18 @@
         return result;
     }
 
+    function say(text, bad = false) {
+        message.textContent = text;
+        message.classList.toggle('bad', bad);
+    }
+
+    function pill(cell, text, kind = '') {
+        const tag = document.createElement('span');
+        tag.className = `pill ${kind}`;
+        tag.textContent = text;
+        cell.replaceChildren(tag);
+    }
+
     function cells(row, values) {
         for (const value of values) row.insertCell().textContent = value;
     }
@@ -100,11 +136,12 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.textContent = title;
+        button.className = 'btn ghost sm';
         button.addEventListener('click', async () => {
             button.disabled = true;
             message.textContent = '';
             try { await handler(); }
-            catch (error) { message.textContent = error.message; }
+            catch (error) { say(error.message, true); }
             finally { button.disabled = false; }
         });
         container.append(button);
@@ -132,8 +169,13 @@
             const row = table.insertRow();
             cells(row, [item.name, labels[item.category], labels[item.cycle], labels[item.calculation],
                 currency.format(item.unit_price_vnd), item.active ? 'Đang áp dụng' : 'Ngừng áp dụng']);
-            const controls = row.insertCell();
-            controls.className = 'actions';
+            row.cells[0].className = 'code';
+            pill(row.cells[5], item.active ? 'Đang áp dụng' : 'Ngừng áp dụng', item.active ? 'ok' : '');
+            const last = row.insertCell();
+            last.className = 'acts-cell';
+            const controls = document.createElement('div');
+            controls.className = 'acts';
+            last.append(controls);
             action(controls, 'Đổi giá', () => {
                 editedItem = item;
                 priceError.textContent = '';
@@ -144,7 +186,7 @@
             action(controls, item.active ? 'Ngừng áp dụng' : 'Bật lại', async () => {
                 const updated = await request(`/${item.id}/status`, 'PATCH', { active: !item.active });
                 await loadCatalog();
-                message.textContent = updated.message;
+                say(updated.message);
             });
             action(controls, 'Lịch sử', () => showHistory(item));
         }
@@ -167,8 +209,8 @@
             const result = await request('', 'POST', formValues(form));
             form.reset();
             await loadCatalog();
-            message.textContent = result.message;
-        } catch (error) { message.textContent = error.message; }
+            say(result.message);
+        } catch (error) { say(error.message, true); }
         finally { button.disabled = false; }
     });
 
@@ -183,14 +225,21 @@
             priceDialog.close();
             await loadCatalog();
             if (!document.querySelector('#history').hidden) await showHistory(item);
-            message.textContent = result.message;
+            say(result.message);
         } catch (error) {
-            (priceDialog.open ? priceError : message).textContent = error.message;
+            if (priceDialog.open) priceError.textContent = error.message;
+            else say(error.message, true);
         } finally { button.disabled = false; }
     });
 
     document.querySelector('#cancel-price').addEventListener('click', () => priceDialog.close());
-    loadCatalog().catch((error) => { message.textContent = error.message; });
+    const create = document.querySelector('#create');
+    create.addEventListener('change', () => {
+        const { category, cycle, calculation } = create.elements;
+        document.querySelector('#vehicle-hint').hidden = category.value !== 'MANDATORY' || cycle.value !== 'MONTHLY' ||
+            calculation.value !== 'VEHICLE';
+    });
+    loadCatalog().catch((error) => say(error.message, true));
 </script>
 </body>
 </html>

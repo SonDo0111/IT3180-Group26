@@ -3,20 +3,32 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Quản lý hộ khẩu</title>
+    <title>Hộ khẩu và nhân khẩu | BlueMoon</title>
     <link rel="stylesheet" href="style.css">
+    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
 </head>
-<body>
-    <header>
-        <h1>Quản lý chung cư</h1>
-        <nav>
-            <a class="btn ghost sm" href="/login.html">Trang chính</a>
-            <span id="role" hidden></span>
-            <button id="out" class="btn ghost sm" type="button">Đăng xuất</button>
+<body class="app">
+    <aside class="side">
+        <div class="brand"><span class="moon"></span>BlueMoon</div>
+        <nav aria-label="Các trang">
+            <a href="/login.html">Trang chính</a>
+            <a href="/household/index.html" aria-current="page">Hộ khẩu và nhân khẩu</a>
+            <a href="/fees.html">Danh mục khoản thu</a>
+            <a href="/invoices.html">Thông báo phí</a>
+            <a href="/reports.html">Báo cáo thu và công nợ</a>
+            <a href="/contributions.html">Đóng góp tự nguyện</a>
+            <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
         </nav>
-    </header>
+        <div class="me"><span id="role"></span><button id="out" type="button">Đăng xuất</button></div>
+    </aside>
     <main id="app"></main>
-    <div id="toast"></div>
+    <div id="toast" role="status"></div>
+    <dialog id="ask">
+        <form method="dialog">
+            <p></p>
+            <div class="acts"><button class="btn ghost" value="">Hủy</button><button class="btn" value="yes"></button></div>
+        </form>
+    </dialog>
     <script src="api.js"></script>
     <script src="app.js"></script>
 </body>

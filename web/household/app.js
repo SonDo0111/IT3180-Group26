@@ -64,8 +64,20 @@ function toast(m, bad) {
     toast.h = setTimeout(() => (t.className = ''), 3500);
 }
 
+// Hộp thoại xác nhận. Phím Esc hoặc nút Hủy đều trả về false.
+function ask(text, yes) {
+    const dialog = document.querySelector('#ask');
+    dialog.querySelector('p').textContent = text;
+    dialog.querySelector('[value="yes"]').textContent = yes;
+    dialog.returnValue = '';
+    dialog.showModal();
+    return new Promise((done) => dialog.addEventListener('close', () => done(dialog.returnValue === 'yes'), { once: true }));
+}
+
+const pill = (text, kind = '') => `<span class="pill ${kind}">${text}</span>`;
+
 const head = (t, x) =>
-    `<div class="top"><h2>${esc(t)}</h2><div class="acts">${x || ''}</div></div>`;
+    `<div class="top"><h1>${esc(t)}</h1><div class="acts">${x || ''}</div></div>`;
 
 function form(fs, v = {}, ro = []) {
     return fs
@@ -140,7 +152,7 @@ async function vList() {
         ? `<table><thead><tr><th>Số căn hộ</th><th>Chủ hộ</th><th>Tầng</th><th class="r">Diện tích (m²)</th><th>SĐT</th><th>Bắt đầu cư trú</th></tr></thead><tbody>${d
               .map(
                   (h) =>
-                      `<tr><td><a href="${hh(h.apartment_code)}">${esc(h.apartment_code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.floor)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone_number)}</td><td>${fd(h.move_in_date)}</td></tr>`
+                      `<tr><td class="code"><a href="${hh(h.apartment_code)}">${esc(h.apartment_code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.floor)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone_number)}</td><td>${fd(h.move_in_date)}</td></tr>`
               )
               .join('')}</tbody></table>`
         : '<p class="empty">Không có hộ khẩu nào</p>';
@@ -179,7 +191,7 @@ async function vDetail(c) {
                 ? `<table><thead><tr><th>Họ tên</th><th>Ngày sinh</th><th>Giới tính</th><th>Quan hệ</th><th>CCCD</th><th></th></tr></thead><tbody>${rl
                       .map(
                           (r) =>
-                              `<tr><td>${esc(r.full_name)}</td><td>${fd(r.birth_date)}</td><td>${esc(GEN[r.gender] || r.gender)}</td><td>${esc(r.relation_to_head)}</td><td>${esc(r.cccd)}</td><td class="r"><a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/edit">Sửa</a> · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Sự kiện</a></td></tr>`
+                              `<tr><td>${esc(r.full_name)}</td><td>${fd(r.birth_date)}</td><td>${esc(GEN[r.gender] || r.gender)}</td><td>${esc(r.relation_to_head)}</td><td>${esc(r.cccd)}</td><td class="r"><a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/edit">Sửa</a>&ensp;<a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Sự kiện</a></td></tr>`
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có nhân khẩu</p>'
@@ -187,12 +199,12 @@ async function vDetail(c) {
     }
     app.innerHTML =
         head('Hộ ' + h.apartment_code,'<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
-        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd><dt>Trạng thái</dt><dd>${h.status === 'ACTIVE' ? 'Đang cư trú' : 'Ngừng cư trú'}</dd></dl></div>` +
+        `<div class="card"><dl class="facts"><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd><dt>Trạng thái</dt><dd>${h.status === 'ACTIVE' ? pill('Đang cư trú', 'ok') : pill('Ngừng cư trú')}</dd></dl></div>` +
         (canEdit ? `<div class="card">${res}</div>` : '') +
         (archived.length ? `<div class="card"><h3>Nhân khẩu đã chuyển đi hoặc qua đời</h3><ul>${archived.map(r =>
             `<li>${esc(r.full_name)} (${r.status === 'DECEASED' ? 'Đã mất' : 'Đã chuyển đi'}) · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Lịch sử biến động</a></li>`).join('')}</ul></div>` : '') +
-        `<div class="card"><h3>Lịch sử đóng phí</h3>${payments.length ? `<table><thead><tr><th>Biên lai</th><th>Kỳ</th><th>Thực thu</th><th>Ngày</th><th>Người thu</th><th>Trạng thái</th></tr></thead><tbody>${payments.map(p =>
-            `<tr><td>#${esc(p.id)}</td><td>${esc(p.period)}</td><td>${num(p.amount_vnd)} đ</td><td>${ft(p.recorded_at)}</td><td>${esc(p.recorded_by)}</td><td>${p.status === 'VOIDED' ? 'Đã hủy' : 'Có hiệu lực'}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Chưa ghi nhận thanh toán</p>'}</div>`;
+        `<div class="card"><h3>Lịch sử đóng phí</h3>${payments.length ? `<table><thead><tr><th>Biên lai</th><th>Kỳ</th><th class="r">Thực thu</th><th>Ngày</th><th>Người thu</th><th>Trạng thái</th></tr></thead><tbody>${payments.map(p =>
+            `<tr><td>#${esc(p.id)}</td><td>${fd(p.period)}</td><td class="r">${num(p.amount_vnd)} đ</td><td>${ft(p.recorded_at)}</td><td>${esc(p.recorded_by)}</td><td>${p.status === 'VOIDED' ? pill('Đã hủy') : pill('Có hiệu lực', 'ok')}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Chưa ghi nhận thanh toán</p>'}</div>`;
 }
 
 async function vEdit(c) {
@@ -226,7 +238,7 @@ async function vMoveOut(c) {
         } catch (error) {
             const debt = error.data?.outstanding_vnd;
             if (error.status !== 409 || !Number.isSafeInteger(debt)) throw error;
-            if (!window.confirm(`Hộ còn nợ ${num(debt)} đ. Xác nhận vẫn ghi nhận chuyển đi?`)) {
+            if (!await ask(`Hộ còn nợ ${num(debt)} đ. Xác nhận vẫn ghi nhận chuyển đi?`, 'Ghi nhận chuyển đi')) {
                 fm.querySelector('button[type=submit]').disabled = false;
                 return;
             }
@@ -331,11 +343,11 @@ async function vEvents(c, id) {
                 ? `<table><thead><tr><th>Loại</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th><th>Ghi chú</th><th>Người thực hiện</th></tr></thead><tbody>${d
                       .map(
                           (e) =>
-                              `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${e.status ? (e.status === 'ENDED' ? 'Đã kết thúc' : 'Còn hiệu lực') : '—'}</td><td>${esc(e.note || e.destination_address)}</td><td>${esc(e.recorded_by)}</td></tr>`
+                              `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${e.status ? (e.status === 'ENDED' ? pill('Đã kết thúc') : pill('Còn hiệu lực', 'ok')) : '—'}</td><td>${esc(e.note || e.destination_address)}</td><td>${esc(e.recorded_by)}</td></tr>`
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có sự kiện nào</p>'
-        }</div>` + (r.status === 'RESIDING' ? `<h3>Ghi nhận sự kiện mới</h3><form id="fm" class="card grid">${form(fields)}<div class="acts full"><button class="btn" type="submit">Ghi nhận</button></div></form>` : '');
+        }</div>` + (r.status === 'RESIDING' ? `<form id="fm" class="card grid"><h2 class="full">Ghi nhận sự kiện mới</h2>${form(fields)}<div class="acts full"><button class="btn" type="submit">Ghi nhận</button></div></form>` : '');
     if (r.status !== 'RESIDING') return;
     const t = $('#f_type');
     const field = (name, visible, required = visible) => {
@@ -406,8 +418,9 @@ $('#out').onclick = async () => {
 };
 api.me().then(({role}) => {
     canEdit = role === 'BQT';
+    sessionStorage.setItem('role', role);
+    document.documentElement.dataset.role = role;
     $('#role').textContent = canEdit ? 'Ban quản trị' : 'Thủ quỹ';
-    $('#role').hidden = false;
     window.addEventListener('hashchange', route);
     return route();
 }).catch(error => { app.textContent = error.message; });

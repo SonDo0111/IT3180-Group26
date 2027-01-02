@@ -4,108 +4,153 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BlueMoon - Đăng nhập</title>
+    <link rel="stylesheet" href="/household/style.css">
     <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; font: 16px system-ui, sans-serif; background: #f1f5f9; color: #172033; }
-        main { width: min(92%, 420px); margin: 12vh auto; padding: 32px; background: white;
-               border: 1px solid #dbe3ee; border-radius: 12px; }
-        h1 { margin-top: 0; }
-        label { display: block; margin: 16px 0 6px; font-weight: 600; }
-        input, select, button { width: 100%; padding: 12px; font: inherit; border-radius: 6px; }
-        input, select { border: 1px solid #94a3b8; }
-        button { margin-top: 20px; border: 0; color: white; background: #174b88; cursor: pointer; }
-        button:disabled { opacity: .6; cursor: default; }
-        #message { color: #b91c1c; overflow-wrap: anywhere; }
+        body:not(.app) { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); min-height: 100vh; background: #fff; }
+        body:not(.app) .side, .app .tower { display: none; }
+        body.wait main { visibility: hidden; }
+        .tower { position: sticky; top: 0; height: 100vh; overflow: hidden; background: var(--night); color: #fff; }
+        .tower svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+        .tower div { position: absolute; left: 44px; top: 40px; max-width: 250px; }
+        .tower b { display: block; font-size: 46px; line-height: 1.05; font-weight: 600; letter-spacing: -0.035em; }
+        .tower span { display: block; margin-top: 12px; color: #c6d2f0; font-size: 17px; line-height: 1.45; }
+        body:not(.app) main { align-self: center; justify-self: center; max-width: 460px; padding: 40px 36px; }
+        #login, #register, #profile-form, #change-password, #issue-code { display: grid; gap: 16px; }
+        #login .btn, #register .btn { padding: 11px; }
+        #login h1 { margin-bottom: 6px; }
+        #registration { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+        #profile-form, #change-password, #issue-code { max-width: 420px; }
+        #home h2 { margin: 30px 0 12px; }
+        .doors { display: grid; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); gap: 12px; }
+        .doors a { padding: 16px 18px; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: inherit; text-decoration: none; }
+        .doors a:hover { border-color: var(--blue); }
+        .doors b { display: block; color: var(--blue); font-weight: 600; }
+        .doors span { color: var(--mute); font-size: 14px; }
+        #home details { margin-bottom: 10px; padding: 14px 18px; }
+        #message { position: static; }
+        form p:empty { display: none; }
+        form p { margin: 0; }
+        @media (max-width: 880px) {
+            body:not(.app) { display: block; }
+            .tower { position: relative; height: 210px; }
+            .tower svg { left: 90px; }
+            .tower div { left: 20px; top: 22px; max-width: 170px; }
+            .doors { grid-template-columns: 1fr; }
+            .tower b { font-size: 34px; }
+        }
     </style>
+    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
 </head>
-<body>
+<body class="wait">
+<div class="tower">
+    <svg id="facade" viewBox="0 0 760 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
+    <div><b>BlueMoon</b><span>Quản lý hộ khẩu và thu phí chung cư</span></div>
+</div>
+<aside class="side">
+    <div class="brand"><span class="moon"></span>BlueMoon</div>
+    <nav aria-label="Các trang">
+        <a href="/login.html" aria-current="page">Trang chính</a>
+        <a href="/household/index.html">Hộ khẩu và nhân khẩu</a>
+        <a href="/fees.html">Danh mục khoản thu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/reports.html">Báo cáo thu và công nợ</a>
+        <a href="/contributions.html">Đóng góp tự nguyện</a>
+        <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
+    </nav>
+    <div class="me"><span id="role"></span><button id="logout" type="button">Đăng xuất</button></div>
+</aside>
 <main>
-    <h1>BlueMoon</h1>
+    <p id="message" class="note bad" role="alert"></p>
     <form id="login">
-        <h2>Đăng nhập</h2>
-        <label for="username">Tên đăng nhập</label>
-        <input id="username" name="username" autocomplete="username" required maxlength="64">
-        <label for="password">Mật khẩu</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button type="submit">Đăng nhập</button>
+        <h1>Đăng nhập</h1>
+        <label class="fld" for="username">Tên đăng nhập
+            <input id="username" name="username" autocomplete="username" required maxlength="64"></label>
+        <label class="fld" for="password">Mật khẩu
+            <input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <button class="btn" type="submit">Đăng nhập</button>
     </form>
     <details id="registration">
         <summary>Đăng ký tài khoản</summary>
         <form id="register">
-            <label for="reg-full-name">Họ và tên</label>
-            <input id="reg-full-name" name="full_name" autocomplete="name" maxlength="120" required>
-            <label for="reg-username">Tên đăng nhập</label>
-            <input id="reg-username" name="username" autocomplete="username" maxlength="64" required>
-            <label for="reg-phone">Số điện thoại</label>
-            <input id="reg-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}" maxlength="10" required>
-            <label for="reg-password">Mật khẩu</label>
-            <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
-            <label for="reg-confirmation">Xác nhận mật khẩu</label>
-            <input id="reg-confirmation" name="confirmation" type="password" autocomplete="new-password" required>
-            <label for="reg-role">Vai trò</label>
-            <select id="reg-role" name="role" required>
+            <label class="fld" for="reg-full-name">Họ và tên
+                <input id="reg-full-name" name="full_name" autocomplete="name" maxlength="120" required></label>
+            <label class="fld" for="reg-username">Tên đăng nhập
+                <input id="reg-username" name="username" autocomplete="username" maxlength="64" required></label>
+            <label class="fld" for="reg-phone">Số điện thoại
+                <input id="reg-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}" maxlength="10" required></label>
+            <label class="fld" for="reg-password">Mật khẩu
+                <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" required></label>
+            <label class="fld" for="reg-confirmation">Xác nhận mật khẩu
+                <input id="reg-confirmation" name="confirmation" type="password" autocomplete="new-password" required></label>
+            <label class="fld" for="reg-role">Vai trò
+                <select id="reg-role" name="role" required>
                 <option value="">Chọn vai trò</option><option value="BQT">Ban quản trị</option>
                 <option value="THU_QUY">Thủ quỹ</option>
-            </select>
-            <label for="reg-code">Mã 8 ký tự do Ban quản trị cấp</label>
-            <input id="reg-code" name="code" minlength="8" maxlength="8" autocomplete="off" required>
-            <button type="submit">Đăng ký</button>
+            </select></label>
+            <label class="fld" for="reg-code">Mã 8 ký tự do Ban quản trị cấp
+                <input id="reg-code" name="code" minlength="8" maxlength="8" autocomplete="off" required></label>
+            <button class="btn" type="submit">Đăng ký</button>
             <p id="registration-result" role="status"></p>
         </form>
     </details>
     <section id="home" hidden>
-        <h2>Màn hình chính</h2>
-        <p id="identity"></p>
-        <p><a href="/household/index.html">Hộ khẩu và nhân khẩu</a></p>
-        <p><a href="/fees.html">Danh mục khoản thu</a></p>
-        <p><a href="/invoices.html">Thông báo phí</a></p>
-        <p><a href="/reports.html">Báo cáo thu và công nợ</a></p>
-        <p><a href="/contributions.html">Đóng góp tự nguyện</a></p>
-        <p id="residency-report-link"><a href="/residency-report.html">Báo cáo nhân khẩu</a></p>
-        <details id="profile">
+        <h1>Trang chính</h1>
+        <p id="identity" class="lead"></p>
+        <h2>Cư dân</h2>
+        <div class="doors">
+            <a href="/household/index.html"><b>Hộ khẩu và nhân khẩu</b><span>Tra cứu hộ, nhân khẩu, tạm trú, tạm vắng</span></a>
+            <a href="/residency-report.html" class="bqt-only" id="residency-report-link"><b>Báo cáo nhân khẩu</b><span>Biến động theo tháng, quý, năm và tệp Excel</span></a>
+        </div>
+        <h2>Thu phí</h2>
+        <div class="doors">
+            <a href="/invoices.html"><b>Thông báo phí</b><span>Lập theo kỳ, ghi nhận thanh toán, in biên lai</span></a>
+            <a href="/reports.html"><b>Báo cáo thu và công nợ</b><span>Đã thu, còn nợ, quá hạn theo từng hộ</span></a>
+            <a href="/fees.html"><b>Danh mục khoản thu</b><span>Đơn giá, cách tính và lịch sử đổi giá</span></a>
+            <a href="/contributions.html"><b>Đóng góp tự nguyện</b><span>Các đợt quyên góp và số tiền đã nhận</span></a>
+        </div>
+        <h2>Tài khoản</h2>
+        <details id="profile" class="card">
             <summary>Thông tin cá nhân</summary>
             <form id="profile-form">
-                <label for="profile-username">Tên đăng nhập</label>
-                <input id="profile-username" readonly>
-                <label for="profile-role">Vai trò</label>
-                <input id="profile-role" readonly>
-                <label for="profile-full-name">Họ tên</label>
-                <input id="profile-full-name" name="full_name" autocomplete="name" maxlength="120" required>
-                <label for="profile-phone">Số điện thoại</label>
-                <input id="profile-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}">
-                <label for="profile-email">Email</label>
-                <input id="profile-email" name="email" type="email" autocomplete="email" maxlength="254">
-                <button type="submit" disabled>Lưu thông tin</button>
+                <label class="fld" for="profile-username">Tên đăng nhập
+                    <input id="profile-username" readonly></label>
+                <label class="fld" for="profile-role">Vai trò
+                    <input id="profile-role" readonly></label>
+                <label class="fld" for="profile-full-name">Họ tên
+                    <input id="profile-full-name" name="full_name" autocomplete="name" maxlength="120" required></label>
+                <label class="fld" for="profile-phone">Số điện thoại
+                    <input id="profile-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}"></label>
+                <label class="fld" for="profile-email">Email
+                    <input id="profile-email" name="email" type="email" autocomplete="email" maxlength="254"></label>
+                <button class="btn" type="submit" disabled>Lưu thông tin</button>
                 <p id="profile-result" role="status"></p>
             </form>
         </details>
-        <details>
+        <details class="card">
             <summary>Đổi mật khẩu</summary>
             <form id="change-password">
-                <label for="old-password">Mật khẩu hiện tại</label>
-                <input id="old-password" name="old_password" type="password" autocomplete="current-password" required>
-                <label for="new-password">Mật khẩu mới</label>
-                <input id="new-password" name="new_password" type="password" autocomplete="new-password" required minlength="8">
-                <label for="confirmation">Xác nhận mật khẩu mới</label>
-                <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required>
-                <button type="submit">Lưu mật khẩu</button>
+                <label class="fld" for="old-password">Mật khẩu hiện tại
+                    <input id="old-password" name="old_password" type="password" autocomplete="current-password" required></label>
+                <label class="fld" for="new-password">Mật khẩu mới
+                    <input id="new-password" name="new_password" type="password" autocomplete="new-password" required minlength="8"></label>
+                <label class="fld" for="confirmation">Xác nhận mật khẩu mới
+                    <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required></label>
+                <button class="btn" type="submit">Lưu mật khẩu</button>
                 <p id="password-result" role="status"></p>
             </form>
         </details>
-        <details id="registration-codes" hidden>
+        <details id="registration-codes" class="card" hidden>
             <summary>Cấp mã đăng ký</summary>
             <form id="issue-code">
-                <label for="code-role">Vai trò của tài khoản mới</label>
-                <select id="code-role" name="role" required>
+                <label class="fld" for="code-role">Vai trò của tài khoản mới
+                    <select id="code-role" name="role" required>
                     <option value="THU_QUY">Thủ quỹ</option><option value="BQT">Ban quản trị</option>
-                </select>
-                <button type="submit">Tạo mã dùng một lần</button>
+                </select></label>
+                <button class="btn" type="submit">Tạo mã dùng một lần</button>
                 <p id="code-result" role="status"></p>
             </form>
         </details>
-        <button id="logout" type="button">Đăng xuất</button>
     </section>
-    <p id="message" role="alert"></p>
 </main>
 <script>
     const login = document.querySelector('#login');
@@ -122,6 +167,7 @@
     const profileSave = profileForm.querySelector('button');
     function showLogin() {
         sessionStorage.removeItem('role');
+        document.body.className = '';
         login.hidden = false;
         home.hidden = true;
         registration.hidden = false;
@@ -137,7 +183,11 @@
     }
     function showHome(data) {
         sessionStorage.setItem('role', data.role);
-        document.querySelector('#identity').textContent = `${data.username} — ${data.role}`;
+        document.documentElement.dataset.role = data.role;
+        document.body.className = 'app';
+        const role = data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
+        document.querySelector('#role').textContent = role;
+        document.querySelector('#identity').textContent = `Bạn đang dùng tài khoản ${data.username}, vai trò ${role}.`;
         login.hidden = true;
         registration.hidden = true;
         codePanel.hidden = data.role !== 'BQT';
@@ -200,6 +250,7 @@
         event.preventDefault();
         const button = login.querySelector('button');
         button.disabled = true;
+        message.classList.add('bad');
         message.textContent = '';
         try {
             const result = await request('/auth/login', {
@@ -208,7 +259,11 @@
             });
             login.reset();
             showHome(result.data);
-        } catch (error) { message.textContent = error.message; }
+        } catch (error) {
+            message.textContent = error.status === 401 ? 'Tên đăng nhập hoặc mật khẩu không đúng.'
+                : error.message.replace('Tai khoan dang bi khoa.', 'Tài khoản đang bị khóa.')
+                    .replace('Tai khoan bi khoa 15 phut.', 'Tài khoản bị khóa 15 phút.').replace('Mo khoa:', 'Mở khóa lúc');
+        }
         finally { button.disabled = false; }
     });
     passwordForm.addEventListener('submit', async (event) => {
@@ -252,6 +307,7 @@
             login.username.value = form.elements.username.value;
             form.reset();
             registration.open = false;
+            message.classList.remove('bad');
             message.textContent = result.message;
             login.password.focus();
         } catch (error) { status.textContent = error.message; }
@@ -280,6 +336,25 @@
             message.textContent = '';
         } catch (error) { message.textContent = error.message; }
     });
+    // Mặt đứng tòa nhà: tầng 06 đến 30 là các tầng có căn hộ, một số ô cửa sáng đèn.
+    (function drawFacade() {
+        const box = (x, y, w, h, fill) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+        let art = '<circle cx="548" cy="322" r="86" fill="#dfe7fb"/><circle cx="596" cy="300" r="14" fill="#c9d5f3"/>' +
+            '<circle cx="572" cy="268" r="8" fill="#c9d5f3"/>' + box(-900, 640, 1090, 260, '#1d2f5f') +
+            box(620, 560, 1200, 340, '#1d2f5f') + box(270, 340, 290, 560, '#2b4180') + box(386, 314, 58, 26, '#2b4180');
+        for (let floor = 30; floor >= 6; floor -= 1) {
+            const y = 356 + (30 - floor) * 17.6;
+            for (let unit = 0; unit < 8; unit += 1) {
+                const lit = (floor * 7 + unit * unit * 5 + floor * unit * 3) % 11 < 3;
+                art += box(286 + unit * 33.2, y, 22, 10.5, lit ? '#f5c451' : '#1b2c59');
+            }
+            if (floor % 5 === 0 || floor === 6) {
+                art += `<text x="256" y="${y + 10}" text-anchor="end" font-size="13" fill="#a9b7dc">${String(floor).padStart(2, '0')}</text>`;
+            }
+        }
+        for (let door = 0; door < 4; door += 1) art += box(290 + door * 65, 826, 55, 74, '#16244a');
+        document.querySelector('#facade').innerHTML = art;
+    })();
     request('/auth/me').then((result) => showHome(result.data)).catch(showLogin);
 </script>
 </body>

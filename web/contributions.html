@@ -6,19 +6,52 @@
     <title>Đóng góp tự nguyện | BlueMoon</title>
     <link rel="stylesheet" href="/household/style.css">
     <style>
-        [hidden] { display: none !important; }
-        .campaign-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-        .tables { overflow-x: auto; }
+        #campaigns td:nth-child(4), #campaigns td:nth-child(n+6):nth-child(-n+8), #receipt-list td:nth-child(4) { text-align: right; white-space: nowrap; }
+        #campaigns .empty { text-align: center; }
+        #campaigns td:not(:first-child), #campaigns-table th:not(:first-child) { padding-left: 8px; padding-right: 8px; }
+        #campaigns td:last-child { padding-right: 0; }
+        .campaign-actions .acts { width: 182px; gap: 6px; }
+        #receipt { max-width: 560px; }
+        #receipt-detail { margin-bottom: 18px; }
+        #statistics .figs { margin-bottom: 18px; }
+        #export { float: right; }
         @media print {
-            header, main > :not(#receipt), #print { display: none !important; }
-            #receipt { border: 0; }
+            main > :not(#receipt), #print { display: none !important; }
+            #receipt { border: 0; max-width: none; }
         }
     </style>
+    <script>document.documentElement.dataset.role = sessionStorage.getItem('role') || '';</script>
 </head>
-<body>
-<header><h1>Đóng góp tự nguyện</h1><nav><a href="/login.html">Màn hình chính</a></nav></header>
+<body class="app">
+<aside class="side">
+    <div class="brand"><span class="moon"></span>BlueMoon</div>
+    <nav aria-label="Các trang">
+        <a href="/login.html">Trang chính</a>
+        <a href="/household/index.html">Hộ khẩu và nhân khẩu</a>
+        <a href="/fees.html">Danh mục khoản thu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/reports.html">Báo cáo thu và công nợ</a>
+        <a href="/contributions.html" aria-current="page">Đóng góp tự nguyện</a>
+        <a href="/residency-report.html" class="bqt-only">Báo cáo nhân khẩu</a>
+    </nav>
+    <div class="me"><span id="role"></span><button id="out" type="button">Đăng xuất</button></div>
+</aside>
 <main>
-    <p role="status" id="status"></p>
+    <div class="top"><h1>Đóng góp tự nguyện</h1></div>
+    <p role="status" id="status" class="note"></p>
+    <section class="card tables">
+        <h2>Các đợt đóng góp</h2>
+        <form id="filter" class="bar">
+            <label>Từ ngày <input name="from" type="date"></label>
+            <label>Đến ngày <input name="to" type="date"></label>
+            <button class="btn ghost" type="submit">Lọc</button>
+        </form>
+        <table id="campaigns-table">
+            <thead><tr><th>Tên quỹ</th><th>Thời gian</th><th>Phối hợp</th><th class="r">Mức gợi ý</th><th>Trạng thái</th>
+                <th class="r">Số hộ</th><th class="r">Tổng thu</th><th class="r">Trung bình</th><th></th></tr></thead>
+            <tbody id="campaigns"></tbody>
+        </table>
+    </section>
     <details class="card">
         <summary>Tạo đợt đóng góp</summary>
         <form id="create" class="grid">
@@ -30,19 +63,6 @@
             <div class="acts full"><button class="btn" type="submit">Tạo đợt</button></div>
         </form>
     </details>
-    <section class="card tables">
-        <h2>Các đợt đóng góp</h2>
-        <form id="filter" class="bar">
-            <label>Từ ngày <input name="from" type="date"></label>
-            <label>Đến ngày <input name="to" type="date"></label>
-            <button class="btn ghost" type="submit">Lọc</button>
-        </form>
-        <table>
-            <thead><tr><th>Tên quỹ</th><th>Thời gian</th><th>Phối hợp</th><th>Mức gợi ý</th><th>Trạng thái</th>
-                <th>Số hộ đã đóng</th><th>Tổng thu</th><th>Trung bình/hộ</th><th>Thao tác</th></tr></thead>
-            <tbody id="campaigns"></tbody>
-        </table>
-    </section>
     <section class="card" id="collection" hidden>
         <h2 id="collection-title"></h2>
         <form id="collect" class="bar">
@@ -53,20 +73,44 @@
         </form>
     </section>
     <section class="card tables" id="statistics" hidden>
-        <h2 id="statistics-title"></h2>
-        <p id="statistics-summary"></p>
         <button class="btn ghost" type="button" id="export" hidden>Tải Excel</button>
+        <h2 id="statistics-title"></h2>
+        <dl id="statistics-figures" class="figs" hidden>
+            <div class="main"><dt>Tổng thu</dt><dd></dd></div>
+            <div><dt>Số hộ đã đóng</dt><dd></dd></div>
+            <div><dt>Trung bình mỗi hộ</dt><dd></dd></div>
+        </dl>
+        <p id="statistics-summary" class="empty"></p>
         <table id="statistics-table" hidden>
-            <thead><tr><th>STT</th><th>Họ tên chủ hộ</th><th>Số căn hộ</th><th>Số tiền</th><th>Ngày đóng</th><th>Biên lai</th></tr></thead>
+            <thead><tr><th>STT</th><th>Họ tên chủ hộ</th><th>Số căn hộ</th><th class="r">Số tiền</th><th>Ngày đóng</th><th></th></tr></thead>
             <tbody id="receipt-list"></tbody>
         </table>
     </section>
     <section class="card" id="receipt" hidden>
         <h2>Biên lai đóng góp tự nguyện</h2>
-        <dl id="receipt-detail"></dl>
+        <dl id="receipt-detail" class="facts"></dl>
         <button class="btn" type="button" id="print">In biên lai</button>
     </section>
 </main>
+<dialog id="ask">
+    <form method="dialog">
+        <p></p>
+        <div class="acts"><button class="btn ghost" value="">Hủy</button><button class="btn" value="yes"></button></div>
+    </form>
+</dialog>
+<script>
+    fetch('/api/auth/me', { credentials: 'same-origin' }).then((r) => (r.ok ? r.json() : null)).then((me) => {
+        if (!me) return;
+        sessionStorage.setItem('role', me.data.role);
+        document.documentElement.dataset.role = me.data.role;
+        document.getElementById('role').textContent = me.data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
+    }).catch(() => {});
+    document.getElementById('out').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (error) {}
+        sessionStorage.clear();
+        location.href = '/login.html';
+    });
+</script>
 <script>
     const el = id => document.getElementById(id);
     const fmt = amount => Number(amount).toLocaleString('vi-VN') + ' đ';
@@ -79,7 +123,19 @@
     let pendingReceipt;
     let downloadUrl;
 
-    function message(value) { el('status').textContent = value; }
+    function message(value, bad = false) {
+        el('status').textContent = value;
+        el('status').classList.toggle('bad', bad);
+    }
+    // Hộp thoại xác nhận. Phím Esc hoặc nút Hủy đều trả về false.
+    function ask(text, yes) {
+        const dialog = document.querySelector('#ask');
+        dialog.querySelector('p').textContent = text;
+        dialog.querySelector('[value="yes"]').textContent = yes;
+        dialog.returnValue = '';
+        dialog.showModal();
+        return new Promise((done) => dialog.addEventListener('close', () => done(dialog.returnValue === 'yes'), { once: true }));
+    }
     async function request(path, method = 'GET', body) {
         const response = await fetch('/api' + path, {
             method,
@@ -99,7 +155,7 @@
         button.disabled = true;
         message('');
         try { await action(); }
-        catch (error) { message(error.message); }
+        catch (error) { message(error.message, true); }
         finally { button.disabled = false; }
     }
     function button(cell, name, action) {
@@ -122,9 +178,17 @@
             const row = table.insertRow();
             textCells(row,[campaign.name,day(campaign.start_date) + ' – ' + day(campaign.end_date),
                 campaign.partner,campaign.suggested_vnd ? fmt(campaign.suggested_vnd) : '—',
-                campaign.open ? 'Đang mở' : 'Đã đóng',campaign.households,fmt(campaign.total_vnd),fmt(campaign.average_vnd)]);
-            const actions = row.insertCell();
-            actions.className = 'campaign-actions';
+                '',campaign.households,fmt(campaign.total_vnd),fmt(campaign.average_vnd)]);
+            row.cells[0].className = 'code';
+            const state = document.createElement('span');
+            state.className = campaign.open ? 'pill ok' : 'pill';
+            state.textContent = campaign.open ? 'Đang mở' : 'Đã đóng';
+            row.cells[4].append(state);
+            const last = row.insertCell();
+            last.className = 'campaign-actions';
+            const actions = document.createElement('div');
+            actions.className = 'acts';
+            last.append(actions);
             button(actions,'Thống kê', () => showStatistics(campaign));
             if (role === 'THU_QUY' && campaign.open) button(actions,'Ghi nhận', () => startCollection(campaign));
             if (campaign.open || role === 'BQT') button(actions,campaign.open ? 'Đóng đợt' : 'Mở lại',async () => {
@@ -134,7 +198,7 @@
                 message(result.message);
             });
             button(actions,'Xóa',async () => {
-                if (!confirm('Xóa đợt đóng góp ' + campaign.name + '?')) return;
+                if (!await ask('Xóa đợt đóng góp ' + campaign.name + '?', 'Xóa')) return;
                 const result = await request(api + '/campaigns/' + campaign.id,'DELETE');
                 if (displayedStatistics?.id === campaign.id) el('statistics').hidden = true;
                 if (selectedCampaign?.id === campaign.id) el('collection').hidden = true;
@@ -145,6 +209,7 @@
         if (!data.length) {
             const cell = table.insertRow().insertCell();
             cell.colSpan = 9;
+            cell.className = 'empty';
             cell.textContent = 'Không có đợt đóng góp trong khoảng ngày đã chọn.';
         }
     }
@@ -163,7 +228,7 @@
         if (selectedCampaign?.id !== campaign.id) pendingReceipt = null;
         selectedCampaign = campaign;
         el('collect').reset();
-        el('collection-title').textContent = 'Ghi nhận đóng góp · ' + campaign.name;
+        el('collection-title').textContent = 'Ghi nhận đóng góp: ' + campaign.name;
         el('collection').hidden = false;
         el('collect').elements.apartment_code.focus();
     }
@@ -171,10 +236,14 @@
         const result = await request(api + '/campaigns/' + campaign.id + '/statistics');
         displayedStatistics = campaign;
         const data = result.data;
-        el('statistics-title').textContent = 'Thống kê · ' + campaign.name;
-        el('statistics-summary').textContent = data.households
-            ? `Số hộ đã đóng: ${data.households} · Tổng thu: ${fmt(data.total_vnd)} · Trung bình mỗi hộ: ${fmt(data.average_vnd)}`
-            : result.message;
+        el('statistics-title').textContent = 'Thống kê: ' + campaign.name;
+        el('statistics-figures').hidden = !data.households;
+        el('statistics-summary').hidden = Boolean(data.households);
+        el('statistics-summary').textContent = result.message;
+        if (data.households) {
+            const values = [fmt(data.total_vnd),data.households,fmt(data.average_vnd)];
+            el('statistics-figures').querySelectorAll('dd').forEach((item,index) => { item.textContent = values[index]; });
+        }
         const table = el('receipt-list');
         table.replaceChildren();
         data.receipts.forEach((receipt,index) => {
@@ -195,7 +264,7 @@
         detail.replaceChildren();
         for (const [label,value] of Object.entries({
             'Số biên lai': receipt.id,
-            'Hộ đóng góp': receipt.apartment_code + ' · ' + receipt.head_name,
+            'Hộ đóng góp': receipt.apartment_code + ', ' + receipt.head_name,
             'Tên quỹ': receipt.campaign_name,
             'Số tiền': fmt(receipt.amount_vnd),
             'Ngày đóng': day(receipt.date),
@@ -261,7 +330,7 @@
         try {
             role = (await request('/auth/me')).data.role;
             await showCampaigns();
-        } catch (error) { message(error.message); }
+        } catch (error) { message(error.message, true); }
     })();
 </script>
 </body>
