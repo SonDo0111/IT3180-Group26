@@ -44,6 +44,7 @@ struct Receipt {
     std::int64_t id{};
     std::int64_t invoice_id{};
     std::string apartment_code;
+    std::string head_name;
     std::string period;
     std::int64_t amount_vnd{};
     std::int64_t applied_vnd{};
@@ -81,26 +82,32 @@ public:
     virtual Result recordPayment(std::int64_t id, const PaymentRequest& payment,
                                  std::string_view actor, PaymentOutcome& outcome) = 0;
     virtual std::optional<std::vector<Receipt>> listReceipts(std::int64_t invoice_id) const = 0;
-    virtual std::optional<std::vector<Receipt>> householdReceipts(std::string_view apartment) const = 0;
+    virtual std::optional<std::vector<Receipt>>
+    householdReceipts(std::string_view apartment) const = 0;
     virtual std::optional<ReceiptDetail> findReceipt(std::int64_t id) const = 0;
-    virtual Result voidReceipt(std::int64_t id, std::string_view reason, std::string_view actor) = 0;
+    virtual Result voidReceipt(std::int64_t id, std::string_view reason,
+                               std::string_view actor) = 0;
 };
 
 class InvoiceService {
 public:
     InvoiceService(ISessionAuthorizer& auth, InvoiceRepository& repository)
-        : auth_(auth), repository_(repository) {}
+        : auth_(auth), repository_(repository)
+    {
+    }
 
     Result generate(std::string_view token, std::string_view period, InvoiceGeneration& stats);
     Result list(std::string_view token, std::string_view period, std::vector<Invoice>& invoices);
     Result find(std::string_view token, std::int64_t id, InvoiceDetail& detail);
     Result recordPayment(std::string_view token, std::int64_t id, const PaymentRequest& payment,
                          PaymentOutcome& outcome);
-    Result listReceipts(std::string_view token, std::int64_t invoice_id, std::vector<Receipt>& receipts);
+    Result listReceipts(std::string_view token, std::int64_t invoice_id,
+                        std::vector<Receipt>& receipts);
     Result householdReceipts(std::string_view token, std::string_view apartment,
                              std::vector<Receipt>& receipts);
     Result findReceipt(std::string_view token, std::int64_t id, ReceiptDetail& detail);
     Result voidReceipt(std::string_view token, std::int64_t id, std::string_view reason);
+    Result authorizeWrite(std::string_view token);
 
 private:
     Result paymentActor(std::string_view token, std::string& actor);

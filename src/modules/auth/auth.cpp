@@ -74,9 +74,8 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
     // Keep invalid inputs out of the SQL parameters and bcrypt's 72-byte truncation boundary.
     if (name.empty() || name.size() > 64 || name.find('\0') != std::string::npos ||
         !validBcryptInput(password)) {
-        const auto attempted = name.find('\0') == std::string::npos
-                                   ? std::string_view{name}
-                                   : std::string_view{};
+        const auto attempted =
+            name.find('\0') == std::string::npos ? std::string_view{name} : std::string_view{};
         tx->appendLoginHistory(std::nullopt, attempted, "FAILED_INVALID_CREDENTIALS", now);
         tx->commit();
         return {400, "Vui long nhap ten dang nhap va mat khau hop le."};
@@ -231,10 +230,18 @@ Result AuthService::registerAccount(RegistrationRequest request, TimePoint now)
 {
     request.username = trimCopy(request.username);
     request.full_name = trimCopy(request.full_name);
-    if (request.username.empty() || request.username.size() > 64 ||
-        request.full_name.empty() || request.full_name.size() > 120 ||
-        request.username.find('\0') != std::string::npos ||
-        request.full_name.find('\0') != std::string::npos) {
+    const auto username_chars = utf8CodepointCount(request.username);
+    const auto full_name_chars = utf8CodepointCount(request.full_name);
+    bool has_space_in_username = false;
+    for (const unsigned char ch : request.username) {
+        if (std::isspace(ch) || ch < 0x21) {
+            has_space_in_username = true;
+            break;
+        }
+    }
+    if (!username_chars || *username_chars == 0 || *username_chars > 64 ||
+        request.username.size() > 64 || has_space_in_username || !full_name_chars ||
+        *full_name_chars == 0 || *full_name_chars > 120) {
         return Result::fail("Vui lòng nhập họ tên và tên đăng nhập hợp lệ.");
     }
     if (request.phone.size() != 10 || request.phone.front() != '0' || !isAllDigits(request.phone)) {
@@ -315,19 +322,18 @@ Result AuthService::profile(std::string_view token, std::optional<AccountContact
         update->full_name = trimCopy(update->full_name);
         update->phone = trimCopy(update->phone);
         update->email = trimCopy(update->email);
-        if (update->full_name.empty() || update->full_name.size() > 120 ||
-            update->full_name.find('\0') != std::string::npos) {
-            return Result::fail("Họ tên là bắt buộc và tối đa 120 byte.");
+        const auto full_name_chars = utf8CodepointCount(update->full_name);
+        if (!full_name_chars || *full_name_chars == 0 || *full_name_chars > 120) {
+            return Result::fail("Họ tên là bắt buộc và tối đa 120 ký tự.");
         }
-        if (!update->phone.empty() &&
-            (update->phone.size() != 10 || update->phone.front() != '0' || !isAllDigits(update->phone))) {
+        if (!update->phone.empty() && (update->phone.size() != 10 || update->phone.front() != '0' ||
+                                       !isAllDigits(update->phone))) {
             return Result::fail("Số điện thoại phải có 10 chữ số và bắt đầu bằng 0.");
         }
         static const std::regex email_format(
             R"([A-Za-z0-9_+%'-]+(?:\.[A-Za-z0-9_+%'-]+)*@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)*\.[A-Za-z]{2,})");
-        if (!update->email.empty() &&
-            (update->email.size() > 254 || update->email.find('@') > 64 ||
-             !std::regex_match(update->email, email_format))) {
+        if (!update->email.empty() && (update->email.size() > 254 || update->email.find('@') > 64 ||
+                                       !std::regex_match(update->email, email_format))) {
             return Result::fail("Email không đúng định dạng.");
         }
         // Lấy danh tính từ phiên làm việc, chỉ lưu các trường liên hệ được phép sửa.

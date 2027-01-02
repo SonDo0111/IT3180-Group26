@@ -150,6 +150,13 @@ void testUs03Scenarios()
         t0 + 1min);
     assert(s6.success);
 
+    // Changing immutable apartment_code during updateHousehold fails with 400
+    Result s6_wrong_apt = hh_service.updateHousehold(
+        token, "1205",
+        HouseholdInput{"1206", "12", "85.0", "Nguyen Van An", "0988777666", "2025-02-01"},
+        t0 + 1min);
+    assert(!s6_wrong_apt.success && s6_wrong_apt.code == ErrorCode::kInvalidInput);
+
     auto history = hh_service.getChangeHistory("1205");
     assert(history.size() == 1);
     assert(history[0].changed_by == "bqt_admin");
@@ -224,12 +231,23 @@ void testUs04Scenarios()
         token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chong", ""}, today, t0);
     assert(!s5_adult_empty.success);
 
-    // US-04 Scenario 6: Adding a second head of household ("Chu ho") fails (409 Conflict)
+    // US-04 Scenario 6: Adding a second head of household ("Chu ho" / UTF-8 "CHỦ HỘ" / "Chu hộ")
+    // fails (409 Conflict)
     Result s6 = hh_service.addResident(
         token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chu ho", "001084098765"},
         today, t0);
     assert(!s6.success);
     assert(s6.code == ErrorCode::kConflict);
+
+    Result s6_utf8_upper = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "CHỦ HỘ", "001084098765"},
+        today, t0);
+    assert(!s6_utf8_upper.success && s6_utf8_upper.code == ErrorCode::kConflict);
+
+    Result s6_mixed = hh_service.addResident(
+        token, "1502", ResidentInput{"Nguyen Van X", "1984-03-15", "Nam", "Chu hộ", "001084098765"},
+        today, t0);
+    assert(!s6_mixed.success && s6_mixed.code == ErrorCode::kConflict);
 
     // US-04 Scenario 7: Birth date in the future fails
     Result s7 = hh_service.addResident(
@@ -326,8 +344,11 @@ void testApiContractController()
     std::uint64_t res_id = r_list_res.data->at(0).resident_id;
     auto r_upd_res = controller.handleUpdateResident(
         "tok_bqt", res_id,
-        ResidentInput{"Le Van Dung", "1981-01-15", "Nam", "Chu ho", "001081000902"}, today, t0);
+        ResidentInput{"Le Van Dung Moi", "1981-01-15", "Nam", "Chu ho", "001081000902"}, today, t0);
     assert(r_upd_res.status_code == 200);
+    // Syncs household head_name when residing head's full_name is updated
+    assert(controller.handleGetHousehold("tok_bqt", "0901", t0).data->head_name ==
+           "Le Van Dung Moi");
 
     std::cout << "[PASS] API Contract: All US-03 & US-04 endpoints & HTTP statuses passed.\n";
 }

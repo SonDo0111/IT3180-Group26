@@ -35,7 +35,8 @@ VALUES
     ('1205', 'Nguyễn Văn An',   '1982-04-12', 'Nam', 'Chủ hộ', '001082012345', 'RESIDING'),
     ('1205', 'Phạm Thị Lan',    '1985-09-20', 'Nữ',  'Vợ',     '001185054321', 'RESIDING'),
     ('1502', 'Trần Thị Bình',   '1985-05-20', 'Nữ',  'Chủ hộ', '001185012345', 'RESIDING'),
-    ('1502', 'Nguyễn Văn Xuân', '1984-03-15', 'Nam', 'Chồng',  '001084098765', 'RESIDING')
+    ('1502', 'Nguyễn Văn Xuân', '1984-03-15', 'Nam', 'Chồng',  '001084098765', 'RESIDING'),
+    ('0803', 'Lê Minh Cường',   '1980-02-10', 'Nam', 'Chủ hộ', '001080012345', 'RESIDING')
 ON CONFLICT (cccd) WHERE cccd IS NOT NULL DO NOTHING;
 
 INSERT INTO residents (
@@ -54,6 +55,24 @@ WHERE NOT EXISTS (
     WHERE apartment_code = '1502'
       AND full_name = 'Nguyễn Bảo Nam'
       AND birth_date = '2018-08-12'
+);
+
+INSERT INTO residents (
+    apartment_code,
+    full_name,
+    birth_date,
+    gender,
+    relation_to_head,
+    cccd,
+    status
+)
+SELECT '1502', 'Nguyễn Bảo Châu', '2025-06-15', 'Nữ', 'Con', NULL, 'RESIDING'
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM residents
+    WHERE apartment_code = '1502'
+      AND full_name = 'Nguyễn Bảo Châu'
+      AND birth_date = '2025-06-15'
 );
 
 COMMIT;

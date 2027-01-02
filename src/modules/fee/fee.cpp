@@ -14,10 +14,7 @@ std::string_view feeKind(std::string_view name_key)
     return "OTHER";
 }
 
-Result missingFee()
-{
-    return Result::fail("Không tìm thấy khoản thu.", ErrorCode::kNotFound);
-}
+Result missingFee() { return Result::fail("Không tìm thấy khoản thu.", ErrorCode::kNotFound); }
 
 } // namespace
 
@@ -56,8 +53,9 @@ Result FeeService::create(std::string_view token, FeeDraft draft)
         return access;
     }
     draft.name = trimCopy(draft.name);
+    const auto name_chars = utf8CodepointCount(draft.name);
     const auto name_key = normalizeVietnameseFold(draft.name);
-    if (name_key.empty() || draft.name.size() > 120 || draft.name.find('\0') != std::string::npos ||
+    if (!name_chars || *name_chars == 0 || *name_chars > 120 || name_key.empty() ||
         (draft.category != "MANDATORY" && draft.category != "VOLUNTARY") ||
         (draft.cycle != "MONTHLY" && draft.cycle != "CAMPAIGN") ||
         (draft.calculation != "AREA" && draft.calculation != "VEHICLE" &&
@@ -71,11 +69,12 @@ Result FeeService::create(std::string_view token, FeeDraft draft)
     }
     if (kind != "OTHER" && (draft.category != "MANDATORY" || draft.cycle != "MONTHLY" ||
                             draft.calculation != "AREA")) {
-        return Result::fail("Phí dịch vụ và phí quản lý là khoản bắt buộc tính theo m² hàng tháng.");
+        return Result::fail(
+            "Phí dịch vụ và phí quản lý là khoản bắt buộc tính theo m² hàng tháng.");
     }
     return repository_.create(draft, name_key, kind)
-        ? Result::ok("Đã tạo khoản thu.")
-        : Result::fail("Tên hoặc loại khoản thu mặc định đã tồn tại.", ErrorCode::kConflict);
+               ? Result::ok("Đã tạo khoản thu.")
+               : Result::fail("Tên hoặc loại khoản thu mặc định đã tồn tại.", ErrorCode::kConflict);
 }
 
 Result FeeService::changePrice(std::string_view token, std::int64_t id, std::int64_t price)

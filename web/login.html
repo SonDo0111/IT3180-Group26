@@ -3,284 +3,478 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>BlueMoon - Đăng nhập</title>
-    <style>
-        * { box-sizing: border-box; }
-        body { margin: 0; font: 16px system-ui, sans-serif; background: #f1f5f9; color: #172033; }
-        main { width: min(92%, 420px); margin: 12vh auto; padding: 32px; background: white;
-               border: 1px solid #dbe3ee; border-radius: 12px; }
-        h1 { margin-top: 0; }
-        label { display: block; margin: 16px 0 6px; font-weight: 600; }
-        input, select, button { width: 100%; padding: 12px; font: inherit; border-radius: 6px; }
-        input, select { border: 1px solid #94a3b8; }
-        button { margin-top: 20px; border: 0; color: white; background: #174b88; cursor: pointer; }
-        button:disabled { opacity: .6; cursor: default; }
-        #message { color: #b91c1c; overflow-wrap: anywhere; }
-    </style>
+    <title>Chung cư BlueMoon — Quản lý cư dân &amp; Thu phí</title>
+    <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<main>
-    <h1>BlueMoon</h1>
-    <form id="login">
-        <h2>Đăng nhập</h2>
-        <label for="username">Tên đăng nhập</label>
-        <input id="username" name="username" autocomplete="username" required maxlength="64">
-        <label for="password">Mật khẩu</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
-        <button type="submit">Đăng nhập</button>
-    </form>
-    <details id="registration">
-        <summary>Đăng ký tài khoản</summary>
-        <form id="register">
-            <label for="reg-full-name">Họ và tên</label>
-            <input id="reg-full-name" name="full_name" autocomplete="name" maxlength="120" required>
-            <label for="reg-username">Tên đăng nhập</label>
-            <input id="reg-username" name="username" autocomplete="username" maxlength="64" required>
-            <label for="reg-phone">Số điện thoại</label>
-            <input id="reg-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}" maxlength="10" required>
-            <label for="reg-password">Mật khẩu</label>
-            <input id="reg-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
-            <label for="reg-confirmation">Xác nhận mật khẩu</label>
-            <input id="reg-confirmation" name="confirmation" type="password" autocomplete="new-password" required>
-            <label for="reg-role">Vai trò</label>
-            <select id="reg-role" name="role" required>
-                <option value="">Chọn vai trò</option><option value="BQT">Ban quản trị</option>
-                <option value="THU_QUY">Thủ quỹ</option>
-            </select>
-            <label for="reg-code">Mã 8 ký tự do Ban quản trị cấp</label>
-            <input id="reg-code" name="code" minlength="8" maxlength="8" autocomplete="off" required>
-            <button type="submit">Đăng ký</button>
-            <p id="registration-result" role="status"></p>
-        </form>
-    </details>
-    <section id="home" hidden>
-        <h2>Màn hình chính</h2>
-        <p id="identity"></p>
-        <p><a href="/household/index.html">Hộ khẩu và nhân khẩu</a></p>
-        <p><a href="/fees.html">Danh mục khoản thu</a></p>
-        <p><a href="/invoices.html">Thông báo phí</a></p>
-        <p><a href="/reports.html">Báo cáo thu và công nợ</a></p>
-        <p><a href="/contributions.html">Đóng góp tự nguyện</a></p>
-        <p id="residency-report-link"><a href="/residency-report.html">Báo cáo nhân khẩu</a></p>
-        <details id="profile">
-            <summary>Thông tin cá nhân</summary>
-            <form id="profile-form">
-                <label for="profile-username">Tên đăng nhập</label>
-                <input id="profile-username" readonly>
-                <label for="profile-role">Vai trò</label>
-                <input id="profile-role" readonly>
-                <label for="profile-full-name">Họ tên</label>
-                <input id="profile-full-name" name="full_name" autocomplete="name" maxlength="120" required>
-                <label for="profile-phone">Số điện thoại</label>
-                <input id="profile-phone" name="phone" type="tel" autocomplete="tel" pattern="0[0-9]{9}">
-                <label for="profile-email">Email</label>
-                <input id="profile-email" name="email" type="email" autocomplete="email" maxlength="254">
-                <button type="submit" disabled>Lưu thông tin</button>
-                <p id="profile-result" role="status"></p>
-            </form>
-        </details>
-        <details>
-            <summary>Đổi mật khẩu</summary>
-            <form id="change-password">
-                <label for="old-password">Mật khẩu hiện tại</label>
-                <input id="old-password" name="old_password" type="password" autocomplete="current-password" required>
-                <label for="new-password">Mật khẩu mới</label>
-                <input id="new-password" name="new_password" type="password" autocomplete="new-password" required minlength="8">
-                <label for="confirmation">Xác nhận mật khẩu mới</label>
-                <input id="confirmation" name="confirmation" type="password" autocomplete="new-password" required>
-                <button type="submit">Lưu mật khẩu</button>
-                <p id="password-result" role="status"></p>
-            </form>
-        </details>
-        <details id="registration-codes" hidden>
-            <summary>Cấp mã đăng ký</summary>
-            <form id="issue-code">
-                <label for="code-role">Vai trò của tài khoản mới</label>
-                <select id="code-role" name="role" required>
-                    <option value="THU_QUY">Thủ quỹ</option><option value="BQT">Ban quản trị</option>
-                </select>
-                <button type="submit">Tạo mã dùng một lần</button>
-                <p id="code-result" role="status"></p>
-            </form>
-        </details>
-        <button id="logout" type="button">Đăng xuất</button>
-    </section>
-    <p id="message" role="alert"></p>
-</main>
-<script>
-    const login = document.querySelector('#login');
-    const home = document.querySelector('#home');
-    const message = document.querySelector('#message');
-    const passwordForm = document.querySelector('#change-password');
-    const passwordResult = document.querySelector('#password-result');
-    const registration = document.querySelector('#registration');
-    const codePanel = document.querySelector('#registration-codes');
-    const codeResult = document.querySelector('#code-result');
-    const profilePanel = document.querySelector('#profile');
-    const profileForm = document.querySelector('#profile-form');
-    const profileResult = document.querySelector('#profile-result');
-    const profileSave = profileForm.querySelector('button');
-    function showLogin() {
-        sessionStorage.removeItem('role');
-        login.hidden = false;
-        home.hidden = true;
-        registration.hidden = false;
-        codePanel.open = false;
-        codeResult.textContent = '';
-        passwordForm.reset();
-        passwordResult.textContent = '';
-        passwordForm.closest('details').open = false;
-        profilePanel.open = false;
-        profileForm.reset();
-        profileSave.disabled = true;
-        profileResult.textContent = '';
-    }
-    function showHome(data) {
-        sessionStorage.setItem('role', data.role);
-        document.querySelector('#identity').textContent = `${data.username} — ${data.role}`;
-        login.hidden = true;
-        registration.hidden = true;
-        codePanel.hidden = data.role !== 'BQT';
-        document.querySelector('#residency-report-link').hidden = data.role !== 'BQT';
-        home.hidden = false;
-        message.textContent = '';
-    }
-    async function request(path, options = {}) {
-        const response = await fetch('/api' + path, { credentials: 'same-origin', ...options });
-        const data = await response.json();
-        if (!response.ok) {
-            const error = new Error(data.message || `HTTP ${response.status}`);
-            error.status = response.status;
-            throw error;
-        }
-        return data;
-    }
-    function fillProfile(data) {
-        document.querySelector('#profile-username').value = data.username;
-        document.querySelector('#profile-role').value = data.role === 'BQT' ? 'Ban quản trị' : 'Thủ quỹ';
-        for (const field of ['full_name', 'phone', 'email']) {
-            profileForm.elements[field].value = data[field];
-        }
-    }
-    function profileError(error) {
-        if (error.status === 401) {
-            showLogin();
-            message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
-        } else {
-            profileResult.textContent = error.message;
-        }
-    }
-    profilePanel.addEventListener('toggle', async () => {
-        if (!profilePanel.open) return;
-        profileSave.disabled = true;
-        profileResult.textContent = 'Đang tải…';
-        try {
-            const result = await request('/auth/profile');
-            if (home.hidden || !profilePanel.open) return;
-            fillProfile(result.data);
-            profileResult.textContent = '';
-            profileSave.disabled = false;
-        } catch (error) { profileError(error); }
-    });
-    profileForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        profileSave.disabled = true;
-        try {
-            const result = await request('/auth/profile', {
-                method: 'PUT', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.fromEntries(new FormData(profileForm)))
-            });
-            if (home.hidden) return;
-            fillProfile(result.data);
-            profileResult.textContent = result.message;
-        } catch (error) { profileError(error); }
-        finally { profileSave.disabled = home.hidden; }
-    });
-    login.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const button = login.querySelector('button');
-        button.disabled = true;
-        message.textContent = '';
-        try {
-            const result = await request('/auth/login', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username: login.username.value, password: login.password.value })
-            });
-            login.reset();
-            showHome(result.data);
-        } catch (error) { message.textContent = error.message; }
-        finally { button.disabled = false; }
-    });
-    passwordForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const button = passwordForm.querySelector('button');
-        button.disabled = true;
-        passwordResult.textContent = '';
-        try {
-            const result = await request('/auth/change-password', {
-                method: 'POST', headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(Object.fromEntries(new FormData(passwordForm)))
-            });
-            passwordForm.reset();
-            passwordResult.textContent = result.message;
-        } catch (error) {
-            if (error.status === 401) {
-                showLogin();
-                message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
-            } else {
-                passwordResult.textContent = error.message;
-            }
-        } finally {
-            button.disabled = false;
-        }
-    });
-    function postForm(path, form) {
-        return request(path, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(Object.fromEntries(new FormData(form)))
-        });
-    }
-    document.querySelector('#register').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const button = form.querySelector('button');
-        const status = document.querySelector('#registration-result');
-        button.disabled = true;
-        status.textContent = '';
-        try {
-            const result = await postForm('/auth/register', form);
-            login.username.value = form.elements.username.value;
-            form.reset();
-            registration.open = false;
-            message.textContent = result.message;
-            login.password.focus();
-        } catch (error) { status.textContent = error.message; }
-        finally { button.disabled = false; }
-    });
-    document.querySelector('#issue-code').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const button = form.querySelector('button');
-        button.disabled = true;
-        codeResult.textContent = '';
-        try {
-            const result = await postForm('/auth/registration-codes', form);
-            codeResult.textContent = `Mã dùng một lần: ${result.data.code}`;
-        } catch (error) {
-            if (error.status === 401) {
-                showLogin();
-                message.textContent = 'Phiên đã hết hạn. Vui lòng đăng nhập lại.';
-            } else { codeResult.textContent = error.message; }
-        } finally { button.disabled = false; }
-    });
-    document.querySelector('#logout').addEventListener('click', async () => {
-        try {
-            await request('/auth/logout', { method: 'POST' });
-            showLogin();
-            message.textContent = '';
-        } catch (error) { message.textContent = error.message; }
-    });
-    request('/auth/me').then((result) => showHome(result.data)).catch(showLogin);
-</script>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" href="/login.html">
+                <span class="brand-mark" aria-hidden="true">BM</span>
+                <div>
+                    <h1 class="brand-title">Chung cư BlueMoon</h1>
+                    <p class="brand-subtitle">Hệ thống quản lý hộ khẩu &amp; thu phí</p>
+                </div>
+            </a>
+            <nav id="shell-nav" class="nav-links" aria-label="Điều hướng phân hệ" hidden></nav>
+            <div class="topbar-right">
+                <div id="health-pill" class="health-pill" role="status" aria-live="polite">
+                    <span class="health-dot" aria-hidden="true"></span>
+                    <span id="health-text">Đang kiểm tra...</span>
+                </div>
+                <div id="shell-user" class="user-chip" hidden>
+                    <span id="shell-username"></span>
+                    <span id="shell-role" class="badge"></span>
+                    <button id="shell-logout" type="button" class="btn btn-secondary btn-sm">Đăng xuất</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main id="portal-root" class="container">
+        <div id="global-banner" class="banner hidden" role="alert" aria-live="polite" hidden></div>
+
+        <section id="loading-view" class="card card-narrow center-text">
+            <p class="muted">Đang kiểm tra phiên đăng nhập...</p>
+        </section>
+
+        <!-- Chưa đăng nhập: Đăng nhập & Đăng ký -->
+        <section id="auth-view" class="card card-narrow" hidden>
+            <div class="tabs" role="tablist" aria-label="Chế độ xác thực">
+                <button
+                    id="tab-login"
+                    type="button"
+                    class="tab active"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="login-panel"
+                >
+                    Đăng nhập
+                </button>
+                <button
+                    id="tab-register"
+                    type="button"
+                    class="tab"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="register-panel"
+                >
+                    Đăng ký tài khoản
+                </button>
+            </div>
+
+            <div id="login-panel" role="tabpanel" aria-labelledby="tab-login">
+                <h2 class="section-title">Đăng nhập hệ thống</h2>
+                <p class="section-hint">Dành cho thành viên Ban quản trị (BQT) và Thủ quỹ chung cư BlueMoon.</p>
+
+                <div id="login-alert" class="alert hidden" role="alert" hidden></div>
+
+                <form id="login-form" class="form" novalidate>
+                    <div class="field">
+                        <label for="login-username">Tên đăng nhập</label>
+                        <input
+                            id="login-username"
+                            name="username"
+                            type="text"
+                            autocomplete="username"
+                            maxlength="64"
+                            placeholder="VD: admin hoặc thuquy01"
+                            required
+                        >
+                    </div>
+
+                    <div class="field">
+                        <label for="login-password">Mật khẩu</label>
+                        <div class="password-wrap">
+                            <input
+                                id="login-password"
+                                name="password"
+                                type="password"
+                                autocomplete="current-password"
+                                required
+                            >
+                            <button
+                                type="button"
+                                class="btn-ghost toggle-pw"
+                                data-target="login-password"
+                                aria-label="Hiện mật khẩu"
+                            >
+                                Hiện
+                            </button>
+                        </div>
+                    </div>
+
+                    <button id="login-submit" type="submit" class="btn btn-primary btn-full">
+                        Đăng nhập
+                    </button>
+                </form>
+            </div>
+
+            <div id="register-panel" role="tabpanel" aria-labelledby="tab-register" hidden>
+                <h2 class="section-title">Đăng ký tài khoản cán bộ</h2>
+                <p class="section-hint">Yêu cầu mã đăng ký 8 ký tự dùng một lần do Ban quản trị cấp.</p>
+
+                <div id="register-alert" class="alert hidden" role="alert" hidden></div>
+
+                <form id="register-form" class="form" novalidate>
+                    <div class="field-row">
+                        <div class="field">
+                            <label for="reg-role">Vai trò</label>
+                            <select id="reg-role" name="role" required>
+                                <option value="THU_QUY">Thủ quỹ (THU_QUY)</option>
+                                <option value="BQT">Ban quản trị (BQT)</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="reg-code">Mã đăng ký (8 ký tự)</label>
+                            <input
+                                id="reg-code"
+                                name="code"
+                                type="text"
+                                class="mono"
+                                minlength="8"
+                                maxlength="8"
+                                placeholder="Nhập đúng 8 ký tự"
+                                autocomplete="off"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="reg-fullname">Họ và tên</label>
+                        <input
+                            id="reg-fullname"
+                            name="full_name"
+                            type="text"
+                            autocomplete="name"
+                            maxlength="120"
+                            placeholder="Nguyễn Văn A"
+                            required
+                        >
+                    </div>
+
+                    <div class="field-row">
+                        <div class="field">
+                            <label for="reg-username">Tên đăng nhập</label>
+                            <input
+                                id="reg-username"
+                                name="username"
+                                type="text"
+                                autocomplete="username"
+                                maxlength="64"
+                                placeholder="Viết liền, không dấu cách"
+                                required
+                            >
+                        </div>
+                        <div class="field">
+                            <label for="reg-phone">Số điện thoại</label>
+                            <input
+                                id="reg-phone"
+                                name="phone"
+                                type="tel"
+                                autocomplete="tel"
+                                pattern="0[0-9]{9}"
+                                maxlength="10"
+                                placeholder="0912345678"
+                                required
+                            >
+                        </div>
+                    </div>
+
+                    <div class="field">
+                        <label for="reg-password">Mật khẩu</label>
+                        <div class="password-wrap">
+                            <input
+                                id="reg-password"
+                                name="password"
+                                type="password"
+                                autocomplete="new-password"
+                                minlength="8"
+                                required
+                            >
+                            <button
+                                type="button"
+                                class="btn-ghost toggle-pw"
+                                data-target="reg-password"
+                                aria-label="Hiện mật khẩu"
+                            >
+                                Hiện
+                            </button>
+                        </div>
+                        <p class="field-help">Tối thiểu 8 ký tự, gồm chữ hoa, chữ thường và chữ số.</p>
+                    </div>
+
+                    <div class="field">
+                        <label for="reg-confirm">Xác nhận mật khẩu</label>
+                        <input
+                            id="reg-confirm"
+                            name="confirmation"
+                            type="password"
+                            autocomplete="new-password"
+                            required
+                        >
+                    </div>
+
+                    <button id="register-submit" type="submit" class="btn btn-primary btn-full">
+                        Đăng ký tài khoản
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- Đã đăng nhập: Màn hình trang chính -->
+        <section id="dashboard-view" class="stack" hidden>
+            <div class="card session-card">
+                <div>
+                    <p class="eyebrow">Màn hình trang chính</p>
+                    <div class="session-identity">
+                        <h2 id="session-username" class="session-name"></h2>
+                        <span id="session-fullname" class="muted"></span>
+                        <span id="session-role-badge" class="badge"></span>
+                    </div>
+                    <p class="muted small">
+                        Phiên làm việc tự động hết hạn sau 30 phút không thao tác để bảo mật dữ liệu cư dân.
+                    </p>
+                </div>
+                <div class="actions">
+                    <button id="logout-btn" type="button" class="btn btn-secondary">
+                        Đăng xuất
+                    </button>
+                </div>
+            </div>
+
+            <!-- Chỉ số tổng quan thời gian thực -->
+            <div class="kpi-grid" aria-label="Tổng quan chung cư">
+                <div class="kpi-card">
+                    <p class="kpi-label">Hộ đang cư trú</p>
+                    <p id="kpi-households" class="kpi-value">—</p>
+                    <p id="kpi-households-sub" class="kpi-sub">Đang tải dữ liệu hộ khẩu...</p>
+                </div>
+                <div class="kpi-card">
+                    <p class="kpi-label">Tỷ lệ thu phí tháng này</p>
+                    <p id="kpi-collection-rate" class="kpi-value">—</p>
+                    <p id="kpi-collection-sub" class="kpi-sub">Đang tải báo cáo thu...</p>
+                </div>
+                <div class="kpi-card">
+                    <p class="kpi-label">Công nợ tháng này</p>
+                    <p id="kpi-debt" class="kpi-value">—</p>
+                    <p id="kpi-debt-sub" class="kpi-sub">Đang tải danh sách công nợ...</p>
+                </div>
+                <div class="kpi-card">
+                    <p class="kpi-label">Đóng góp tự nguyện</p>
+                    <p id="kpi-campaigns" class="kpi-value">—</p>
+                    <p id="kpi-campaigns-sub" class="kpi-sub">Đang tải các đợt vận động...</p>
+                </div>
+            </div>
+
+            <!-- Điều hướng các phân hệ nghiệp vụ -->
+            <div>
+                <h2 class="section-title">Phân hệ nghiệp vụ</h2>
+                <p class="section-hint">Chọn phân hệ để quản lý cư dân, lập thông báo phí, thu tiền hoặc xuất báo cáo.</p>
+                <div class="module-grid">
+                    <a class="module-card" href="/household/index.html">
+                        <div>
+                            <h3>Hộ khẩu và nhân khẩu</h3>
+                            <p>Quản lý căn hộ, nhân khẩu, khai sinh, tạm trú/tạm vắng, tách hộ và lịch sử đóng phí từng hộ.</p>
+                        </div>
+                        <span class="module-meta">Tra cứu không dấu · Lịch sử biến động →</span>
+                    </a>
+                    <a class="module-card" href="/fees.html">
+                        <div>
+                            <h3>Danh mục khoản thu</h3>
+                            <p>Quản lý phí dịch vụ, phí quản lý và các khoản thu; cập nhật đơn giá và theo dõi lịch sử đổi giá.</p>
+                        </div>
+                        <span class="module-meta">Định mức bắt buộc · Lịch sử giá →</span>
+                    </a>
+                    <a class="module-card" href="/invoices.html">
+                        <div>
+                            <h3>Thông báo phí &amp; Thu tiền</h3>
+                            <p>Lập thông báo phí hàng tháng (tính theo ngày ở thực tế), thu một phần/thu dư, in và hủy biên lai.</p>
+                        </div>
+                        <span class="module-meta">Cấn trừ số dư tự động · In biên lai →</span>
+                    </a>
+                    <a class="module-card" href="/reports.html">
+                        <div>
+                            <h3>Báo cáo thu và công nợ</h3>
+                            <p>Thống kê doanh thu theo khoản thu, lọc hộ còn nợ quá hạn theo tháng/quý/năm và xuất file CSV.</p>
+                        </div>
+                        <span class="module-meta">Theo tháng / quý / năm · Xuất CSV →</span>
+                    </a>
+                    <a class="module-card" href="/contributions.html">
+                        <div>
+                            <h3>Đóng góp tự nguyện</h3>
+                            <p>Tạo đợt vận động quỹ tự nguyện, ghi sổ đóng góp, in biên lai và xuất thống kê Excel (.xlsx).</p>
+                        </div>
+                        <span class="module-meta">Tách biệt công nợ bắt buộc · Xuất XLSX →</span>
+                    </a>
+                    <a id="module-residency-card" class="module-card" href="/residency-report.html">
+                        <div>
+                            <h3>Báo cáo nhân khẩu</h3>
+                            <p>Tổng hợp số hộ, nhân khẩu, tạm trú, tạm vắng và biến động theo kỳ để cung cấp cho Tổ dân phố.</p>
+                        </div>
+                        <span class="module-meta">Chỉ Ban quản trị (BQT) · Xuất XLSX →</span>
+                    </a>
+                </div>
+            </div>
+
+            <!-- Quản lý tài khoản cá nhân & Cấp mã đăng ký -->
+            <div class="dashboard-grid">
+                <article class="card">
+                    <h3 class="card-title">Thông tin cá nhân</h3>
+                    <p class="section-hint">Xem và cập nhật họ tên, số điện thoại, email liên hệ của tài khoản.</p>
+
+                    <div id="profile-alert" class="alert hidden" role="alert" hidden></div>
+
+                    <form id="profile-form" class="form" novalidate>
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="profile-username">Tên đăng nhập</label>
+                                <input id="profile-username" type="text" readonly>
+                            </div>
+                            <div class="field">
+                                <label for="profile-role">Vai trò</label>
+                                <input id="profile-role" type="text" readonly>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="profile-full-name">Họ và tên *</label>
+                            <input
+                                id="profile-full-name"
+                                name="full_name"
+                                type="text"
+                                autocomplete="name"
+                                maxlength="120"
+                                required
+                            >
+                        </div>
+                        <div class="field-row">
+                            <div class="field">
+                                <label for="profile-phone">Số điện thoại</label>
+                                <input
+                                    id="profile-phone"
+                                    name="phone"
+                                    type="tel"
+                                    autocomplete="tel"
+                                    pattern="0[0-9]{9}"
+                                    maxlength="10"
+                                    placeholder="0912345678"
+                                >
+                            </div>
+                            <div class="field">
+                                <label for="profile-email">Email</label>
+                                <input
+                                    id="profile-email"
+                                    name="email"
+                                    type="email"
+                                    autocomplete="email"
+                                    maxlength="254"
+                                    placeholder="ten@bluemoon.vn"
+                                >
+                            </div>
+                        </div>
+                        <button id="profile-submit" type="submit" class="btn btn-primary" disabled>
+                            Lưu thông tin cá nhân
+                        </button>
+                    </form>
+                </article>
+
+                <article class="card">
+                    <h3 class="card-title">Đổi mật khẩu</h3>
+                    <p class="section-hint">Mật khẩu mới tối thiểu 8 ký tự, gồm chữ hoa, chữ thường, chữ số và khác mật khẩu cũ.</p>
+
+                    <div id="pw-alert" class="alert hidden" role="alert" hidden></div>
+
+                    <form id="change-pw-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="pw-old">Mật khẩu hiện tại</label>
+                            <input
+                                id="pw-old"
+                                name="old_password"
+                                type="password"
+                                autocomplete="current-password"
+                                required
+                            >
+                        </div>
+                        <div class="field">
+                            <label for="pw-new">Mật khẩu mới</label>
+                            <div class="password-wrap">
+                                <input
+                                    id="pw-new"
+                                    name="new_password"
+                                    type="password"
+                                    autocomplete="new-password"
+                                    minlength="8"
+                                    required
+                                >
+                                <button
+                                    type="button"
+                                    class="btn-ghost toggle-pw"
+                                    data-target="pw-new"
+                                    aria-label="Hiện mật khẩu"
+                                >
+                                    Hiện
+                                </button>
+                            </div>
+                        </div>
+                        <div class="field">
+                            <label for="pw-confirm">Xác nhận mật khẩu mới</label>
+                            <input
+                                id="pw-confirm"
+                                name="confirmation"
+                                type="password"
+                                autocomplete="new-password"
+                                required
+                            >
+                        </div>
+                        <button id="pw-submit" type="submit" class="btn btn-primary">
+                            Cập nhật mật khẩu
+                        </button>
+                    </form>
+                </article>
+
+                <article id="bqt-code-card" class="card" hidden>
+                    <div class="card-title-row">
+                        <h3 class="card-title">Cấp mã đăng ký tài khoản</h3>
+                        <span class="badge badge-bqt">Chỉ BQT</span>
+                    </div>
+                    <p class="section-hint">Tạo mã 8 ký tự dùng một lần gắn với vai trò để cán bộ mới tự đăng ký tài khoản.</p>
+
+                    <div id="code-alert" class="alert hidden" role="alert" hidden></div>
+
+                    <form id="issue-code-form" class="form" novalidate>
+                        <div class="field">
+                            <label for="issue-role">Vai trò được cấp</label>
+                            <select id="issue-role" name="role">
+                                <option value="THU_QUY">Thủ quỹ (THU_QUY)</option>
+                                <option value="BQT">Ban quản trị (BQT)</option>
+                            </select>
+                        </div>
+                        <button id="issue-submit" type="submit" class="btn btn-primary">
+                            Tạo mã dùng một lần
+                        </button>
+                    </form>
+
+                    <div id="issued-code-box" class="code-box" aria-live="polite" hidden>
+                        <div class="code-box-header">
+                            <span class="eyebrow">Mã đăng ký 8 ký tự</span>
+                            <span id="issued-role-badge" class="badge"></span>
+                        </div>
+                        <div class="code-display-row">
+                            <code id="issued-code-value" class="code-value"></code>
+                            <button id="copy-code-btn" type="button" class="btn btn-secondary btn-sm">
+                                Sao chép
+                            </button>
+                        </div>
+                        <p class="code-warning">
+                            Mã chỉ hiển thị một lần duy nhất và chỉ dùng được cho đúng vai trò đã chọn.
+                        </p>
+                    </div>
+                </article>
+            </div>
+        </section>
+    </main>
+
+    <script src="/app.js"></script>
 </body>
 </html>

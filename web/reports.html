@@ -7,7 +7,13 @@
     <style>
         [hidden] { display: none !important; }
         body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        main { max-width: 1060px; margin: 32px auto; padding: 24px; background: white; }
+        header { background: #1e3a5f; color: white; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+        header h1 { margin: 0; font-size: 1.2rem; }
+        header nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        header nav a { color: #dbeafe; text-decoration: none; font-size: 0.95rem; }
+        header nav a:hover { text-decoration: underline; }
+        header nav button { background: transparent; color: white; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 5px 10px; font-size: 0.9rem; cursor: pointer; }
+        main { max-width: 1060px; margin: 24px auto; padding: 24px; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
         form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; }
         label { display: grid; gap: 4px; }
         input, select, button { padding: 8px; font: inherit; }
@@ -18,12 +24,24 @@
         table { width: 100%; border-collapse: collapse; }
         th, td { text-align: left; padding: 10px; border-bottom: 1px solid #dbe3ee; }
         .overdue { color: #a32618; font-weight: 650; }
+        .search-bar { margin: 8px 0 12px; display: flex; gap: 8px; align-items: center; }
+        .search-bar input { min-width: 260px; }
     </style>
 </head>
 <body>
+<header>
+    <h1>Báo cáo thu và công nợ — BlueMoon</h1>
+    <nav>
+        <a href="/login.html">Màn hình chính</a>
+        <a href="/household/index.html">Hộ khẩu</a>
+        <a href="/fees.html">Khoản thu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/contributions.html">Đóng góp</a>
+        <a href="/residency-report.html">Nhân khẩu</a>
+        <button id="logout-btn" type="button">Đăng xuất</button>
+    </nav>
+</header>
 <main>
-    <a href="/">Về màn hình chính</a>
-    <h1>Báo cáo thu và công nợ</h1>
     <form id="filters">
         <label>Phạm vi
             <select id="scope">
@@ -60,6 +78,10 @@
             </table>
         </div>
         <h2 id="debt-title">Công nợ theo hộ và kỳ</h2>
+        <div class="search-bar">
+            <label for="debt-search">Lọc công nợ</label>
+            <input id="debt-search" type="search" placeholder="Tìm theo số căn hộ hoặc chủ hộ (không phân biệt dấu)">
+        </div>
         <p id="no-debts" hidden>Không còn công nợ trong phạm vi đã chọn.</p>
         <div class="table-wrap">
             <table aria-labelledby="debt-title">
@@ -102,26 +124,45 @@
         return row;
     }
 
+    function fold(text) {
+        return String(text || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase().trim();
+    }
+
+    function renderDebts() {
+        if (!current) return;
+        const debts = find('debts');
+        debts.replaceChildren();
+        const query = fold(find('debt-search').value);
+        const filtered = query
+            ? current.debts.filter((d) => fold(d.apartment_code).includes(query) || fold(d.head_name).includes(query))
+            : current.debts;
+        for (const debt of filtered) {
+            const status = debt.status === 'PARTIAL' ? 'Nộp một phần' : 'Chưa nộp';
+            const row = cells(debts, [debt.apartment_code, debt.head_name, debt.period, debt.due_date,
+                money.format(debt.outstanding_vnd), debt.overdue_days > 0 ? `${status} · Quá hạn` : status, debt.overdue_days]);
+            if (debt.overdue_days > 0) row.cells[5].classList.add('overdue');
+        }
+        find('no-debts').hidden = filtered.length > 0;
+    }
+
     function render(report) {
         find('report-period').textContent = `Tổng quan ${report.period}`;
         find('due').textContent = money.format(report.due_vnd);
         find('collected').textContent = money.format(report.collected_vnd);
         find('rate').textContent = `${report.collection_rate.toLocaleString('vi-VN', { maximumFractionDigits: 2 })}%`;
         const fees = find('revenue');
-        const debts = find('debts');
         fees.replaceChildren();
-        debts.replaceChildren();
         for (const fee of report.revenue) cells(fees, [fee.fee_name, money.format(fee.due_vnd), money.format(fee.collected_vnd)]);
-        for (const debt of report.debts) {
-            const status = debt.status === 'PARTIAL' ? 'Nộp một phần' : 'Chưa nộp';
-            const row = cells(debts, [debt.apartment_code, debt.head_name, debt.period, debt.due_date,
-                money.format(debt.outstanding_vnd), debt.overdue_days > 0 ? `${status} · Quá hạn` : status, debt.overdue_days]);
-            if (debt.overdue_days > 0) row.cells[5].classList.add('overdue');
-        }
         find('no-revenue').hidden = report.revenue.length > 0;
-        find('no-debts').hidden = report.debts.length > 0;
+        renderDebts();
         find('report').hidden = false;
     }
+
+    find('debt-search').addEventListener('input', renderDebts);
+    find('logout-btn').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+        location.assign('/login.html');
+    });
 
     async function load(event) {
         event?.preventDefault();

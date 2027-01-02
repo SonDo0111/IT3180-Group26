@@ -9,6 +9,10 @@
         [hidden] { display: none !important; }
         .campaign-actions { display: flex; flex-wrap: wrap; gap: 6px; }
         .tables { overflow-x: auto; }
+        #status { min-height: 1.5em; padding: 6px 10px; border-radius: 6px; }
+        #status.err { background: #fee2e2; color: #991b1b; }
+        #status.ok { background: #dcfce7; color: #166534; }
+        .hint { font-size: 0.88rem; color: #475569; margin: 4px 0 8px; }
         @media print {
             header, main > :not(#receipt), #print { display: none !important; }
             #receipt { border: 0; }
@@ -16,7 +20,18 @@
     </style>
 </head>
 <body>
-<header><h1>Đóng góp tự nguyện</h1><nav><a href="/">Màn hình chính</a></nav></header>
+<header>
+    <h1>Đóng góp tự nguyện</h1>
+    <nav>
+        <a class="btn ghost sm" href="/login.html">Màn hình chính</a>
+        <a class="btn ghost sm" href="/household/index.html">Hộ khẩu</a>
+        <a class="btn ghost sm" href="/fees.html">Khoản thu</a>
+        <a class="btn ghost sm" href="/invoices.html">Thông báo phí</a>
+        <a class="btn ghost sm" href="/reports.html">Báo cáo thu</a>
+        <a class="btn ghost sm" href="/residency-report.html">Nhân khẩu</a>
+        <button id="logout-btn" class="btn ghost sm" type="button">Đăng xuất</button>
+    </nav>
+</header>
 <main>
     <p role="status" id="status"></p>
     <details class="card">
@@ -45,6 +60,7 @@
     </section>
     <section class="card" id="collection" hidden>
         <h2 id="collection-title"></h2>
+        <p id="collection-hint" class="hint" hidden></p>
         <form id="collect" class="bar">
             <label>Số căn hộ <input name="apartment_code" list="households" pattern="[0-9]{4}" required></label>
             <datalist id="households"></datalist>
@@ -79,14 +95,23 @@
     let pendingReceipt;
     let downloadUrl;
 
-    function message(value) { el('status').textContent = value; }
+    function message(value, isError = false) {
+        const s = el('status');
+        s.textContent = value || '';
+        s.className = value ? (isError ? 'err' : 'ok') : '';
+    }
+    el('logout-btn').onclick = async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+        location.href = '/login.html';
+    };
     async function request(path, method = 'GET', body) {
         const response = await fetch('/api' + path, {
             method,
+            credentials: 'same-origin',
             headers: body ? {'Content-Type':'application/json'} : {},
             body: body ? JSON.stringify(body) : undefined
         });
-        if (response.status === 401) { location.href = '/'; throw new Error('Phiên đã hết hạn.'); }
+        if (response.status === 401) { location.href = '/login.html'; throw new Error('Phiên đã hết hạn.'); }
         const result = await response.json();
         if (!response.ok) {
             const error = new Error(result.message);
@@ -99,7 +124,7 @@
         button.disabled = true;
         message('');
         try { await action(); }
-        catch (error) { message(error.message); }
+        catch (error) { message(error.message, true); }
         finally { button.disabled = false; }
     }
     function button(cell, name, action) {
@@ -163,6 +188,13 @@
         if (selectedCampaign?.id !== campaign.id) pendingReceipt = null;
         selectedCampaign = campaign;
         el('collect').reset();
+        if (campaign.suggested_vnd) {
+            el('collect').elements.amount_vnd.value = campaign.suggested_vnd;
+            el('collection-hint').textContent = `Mức đóng gợi ý: ${fmt(campaign.suggested_vnd)} (có thể thay đổi).`;
+            el('collection-hint').hidden = false;
+        } else {
+            el('collection-hint').hidden = true;
+        }
         el('collection-title').textContent = 'Ghi nhận đóng góp · ' + campaign.name;
         el('collection').hidden = false;
         el('collect').elements.apartment_code.focus();
@@ -261,7 +293,7 @@
         try {
             role = (await request('/auth/me')).data.role;
             await showCampaigns();
-        } catch (error) { message(error.message); }
+        } catch (error) { message(error.message, true); }
     })();
 </script>
 </body>

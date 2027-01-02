@@ -42,20 +42,24 @@ struct ContributionRequest {
 class ContributionRepository {
 public:
     virtual ~ContributionRepository() = default;
-    virtual std::vector<ContributionCampaign> list(std::string_view from, std::string_view to) const = 0;
+    virtual std::vector<ContributionCampaign> list(std::string_view from,
+                                                   std::string_view to) const = 0;
     virtual std::int64_t create(const ContributionCampaignInput& input, std::string_view actor) = 0;
     virtual Result setOpen(std::int64_t id, bool open) = 0;
     virtual Result remove(std::int64_t id) = 0;
     virtual Result record(std::int64_t campaign, const ContributionRequest& input,
                           std::string_view actor, ContributionReceipt& receipt) = 0;
     virtual std::optional<ContributionReceipt> findReceipt(std::int64_t id) const = 0;
-    virtual std::optional<std::vector<ContributionReceipt>> receipts(std::int64_t campaign) const = 0;
+    virtual std::optional<std::vector<ContributionReceipt>>
+    receipts(std::int64_t campaign) const = 0;
 };
 
 class ContributionService {
 public:
     ContributionService(ISessionAuthorizer& auth, ContributionRepository& repository)
-        : auth_(auth), repository_(repository) {}
+        : auth_(auth), repository_(repository)
+    {
+    }
     Result list(std::string_view token, std::string_view from, std::string_view to,
                 std::vector<ContributionCampaign>& campaigns) const;
     Result create(std::string_view token, ContributionCampaignInput input, std::int64_t& id);
@@ -66,6 +70,8 @@ public:
     Result findReceipt(std::string_view token, std::int64_t id, ContributionReceipt& receipt) const;
     Result receipts(std::string_view token, std::int64_t campaign,
                     std::vector<ContributionReceipt>& rows) const;
+    Result authorizeCampaignAccess(std::string_view token, bool require_bqt = false) const;
+    Result authorizeCollectionAccess(std::string_view token) const;
 
 private:
     Result access(std::string_view token, Permission permission) const;

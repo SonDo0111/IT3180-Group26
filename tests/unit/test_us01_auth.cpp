@@ -12,8 +12,8 @@ using namespace std::chrono;
 constexpr std::string_view kToken = "12345678-1234-4321-abcd-123456789abc";
 
 struct State {
-    AuthAccount account{1, "admin", "test-hash", Role::BQT, AccountStatus::kActive, 0,
-                        std::nullopt};
+    AuthAccount account{1, "admin",     "test-hash", Role::BQT, AccountStatus::kActive,
+                        0, std::nullopt};
     std::unordered_map<std::string, AuthSession> sessions{};
     std::vector<std::string> history{};
     std::optional<Role> registration_role{};
@@ -28,7 +28,7 @@ public:
     std::optional<AuthAccount> findAccount(std::string_view username) override
     {
         return username == working_.account.username ? std::optional{working_.account}
-                                                       : std::nullopt;
+                                                     : std::nullopt;
     }
     void updateAccount(const AuthAccount& account, TimePoint) override
     {
@@ -41,7 +41,8 @@ public:
     }
     std::optional<AccountContact> findContact(std::string_view username) override
     {
-        return username == working_.account.username ? std::optional{working_.contact} : std::nullopt;
+        return username == working_.account.username ? std::optional{working_.contact}
+                                                     : std::nullopt;
     }
     void updateContact(std::string_view username, const AccountContact& contact) override
     {
@@ -56,7 +57,8 @@ public:
     }
     bool useRegistrationCode(std::string_view code, Role role, TimePoint) override
     {
-        if (code != "ABCDE123" || working_.registration_role != role || working_.registration_used) {
+        if (code != "ABCDE123" || working_.registration_role != role ||
+            working_.registration_used) {
             return false;
         }
         working_.registration_used = true;
@@ -78,9 +80,9 @@ public:
     }
     std::string createSession(std::int64_t, TimePoint now) override
     {
-        working_.sessions[std::string{kToken}] = AuthSession{
-            SessionInfo{working_.account.username, working_.account.role},
-            working_.account.status, "ACTIVE", now};
+        working_.sessions[std::string{kToken}] =
+            AuthSession{SessionInfo{working_.account.username, working_.account.role},
+                        working_.account.status, "ACTIVE", now};
         return std::string{kToken};
     }
     std::optional<AuthSession> findSession(std::string_view token) override
@@ -220,16 +222,32 @@ void testRegistration()
     const auto login = auth.login("admin", "test-password", now);
     std::string code;
     assert(auth.issueRegistrationCode(login.session_token, Role::ThuQuy, code, now).success);
-    RegistrationRequest request{"Lê Minh", "admin", "0912345678", "NewPassword2", "NewPassword2",
-                                Role::ThuQuy, code};
+    RegistrationRequest request{"Lê Minh",      "admin",      "0912345678", "NewPassword2",
+                                "NewPassword2", Role::ThuQuy, code};
     assert(auth.registerAccount(request, now).code == ErrorCode::kConflict);
     assert(!repo.state.registration_used);
+    request.username = "user with space";
+    request.role = Role::ThuQuy;
+    assert(!auth.registerAccount(request, now).success);
+    // Multi-byte Vietnamese name > 120 bytes UTF-8 but <= 120 Unicode codepoints succeeds
+    std::string long_vn_name;
+    for (int i = 0; i < 60; ++i) {
+        long_vn_name += "ễ ";
+    }
+    request.full_name = long_vn_name;
     request.username = "new-user";
     request.role = Role::BQT;
     assert(!auth.registerAccount(request, now).success);
     request.role = Role::ThuQuy;
     assert(auth.registerAccount(request, now).success);
     assert(repo.state.account.password_hash == hasher.hash(request.password));
+    const auto user_login = auth.login("new-user", "NewPassword2", now);
+    assert(user_login.status_code == 200);
+    std::optional<AccountProfile> prof;
+    assert(auth.profile(user_login.session_token,
+                        AccountContact{long_vn_name, "0987654321", "user@example.vn"}, prof, now)
+               .success);
+    assert(prof.has_value());
     request.username = "another-user";
     assert(!auth.registerAccount(request, now).success);
 }

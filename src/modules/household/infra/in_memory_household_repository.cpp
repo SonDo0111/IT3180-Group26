@@ -124,14 +124,9 @@ std::uint64_t InMemoryHouseholdRepository::addResident(std::string_view apartmen
 bool InMemoryHouseholdRepository::updateResident(const Resident& updated_resident)
 {
     const auto is_residing_head = [](const Resident& resident) {
-        std::string relation = trimCopy(resident.relation_to_head);
-
-        for (char& ch : relation) {
-            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-        }
-
+        const std::string relation = normalizeVietnameseFold(resident.relation_to_head);
         return resident.status == ResidentStatus::kResiding &&
-               (relation == "chu ho" || relation == "chủ hộ" || relation == "chuho");
+               (relation == "chu ho" || relation == "chuho");
     };
 
     for (auto& [apt_code, hh] : households_) {

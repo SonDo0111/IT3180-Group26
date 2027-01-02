@@ -7,7 +7,13 @@
     <style>
         * { box-sizing: border-box; }
         body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        main { max-width: 1060px; margin: 32px auto; padding: 24px; background: white; }
+        header { background: #1e3a5f; color: white; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+        header h1 { margin: 0; font-size: 1.2rem; }
+        header nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        header nav a { color: #dbeafe; text-decoration: none; font-size: 0.95rem; }
+        header nav a:hover { text-decoration: underline; }
+        header nav button { background: transparent; color: white; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 5px 10px; font-size: 0.9rem; }
+        main { max-width: 1060px; margin: 24px auto; padding: 24px; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
         form { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
         label { display: grid; gap: 4px; }
         input, select, button { font: inherit; padding: 8px; }
@@ -16,13 +22,27 @@
         table { width: 100%; border-collapse: collapse; }
         .table-wrap { overflow-x: auto; }
         .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-        #message { min-height: 1.5em; }
+        .hint { font-size: 0.88rem; color: #475569; margin: 6px 0; }
+        .warn { background: #fef3c7; color: #92400e; padding: 8px 12px; border-radius: 6px; font-size: 0.9rem; margin: 8px 0; }
+        #message { min-height: 1.5em; padding: 6px 10px; border-radius: 6px; }
+        #message.err { background: #fee2e2; color: #991b1b; }
+        #message.ok { background: #dcfce7; color: #166534; }
     </style>
 </head>
 <body>
+<header>
+    <h1>Danh mục khoản thu — BlueMoon</h1>
+    <nav>
+        <a href="/login.html">Màn hình chính</a>
+        <a href="/household/index.html">Hộ khẩu</a>
+        <a href="/invoices.html">Thông báo phí</a>
+        <a href="/reports.html">Báo cáo thu</a>
+        <a href="/contributions.html">Đóng góp</a>
+        <a href="/residency-report.html">Nhân khẩu</a>
+        <button id="logout-btn" type="button">Đăng xuất</button>
+    </nav>
+</header>
 <main>
-    <a href="/">Về màn hình chính</a>
-    <h1>Danh mục khoản thu</h1>
     <h2>Thêm khoản thu</h2>
     <form id="create">
         <label>Tên khoản thu <input name="name" maxlength="120" required></label>
@@ -39,6 +59,7 @@
         <label>Đơn giá (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
         <button type="submit">Thêm khoản thu</button>
     </form>
+    <p id="vehicle-warning" class="warn" hidden>Lưu ý: Khoản thu bắt buộc hàng tháng tính theo xe (v2.0) khi đang áp dụng sẽ chặn lập thông báo phí v1.0 (mã 409).</p>
     <p id="message" role="status"></p>
     <div class="table-wrap">
         <table aria-label="Các khoản thu">
@@ -57,6 +78,7 @@
 </main>
 <dialog id="price-dialog">
     <h2 id="price-title">Đổi đơn giá</h2>
+    <p id="price-hint" class="hint"></p>
     <form id="price-form">
         <label>Đơn giá mới (đồng) <input name="unit_price_vnd" type="number" min="1" step="1" required></label>
         <button type="submit">Lưu đơn giá</button>
@@ -74,7 +96,31 @@
     const priceDialog = document.querySelector('#price-dialog');
     const priceForm = document.querySelector('#price-form');
     const priceError = document.querySelector('#price-error');
+    const priceHint = document.querySelector('#price-hint');
+    const createForm = document.querySelector('#create');
+    const vehicleWarning = document.querySelector('#vehicle-warning');
     let editedItem = null;
+
+    function setMessage(text, isError = false) {
+        message.textContent = text || '';
+        message.className = text ? (isError ? 'err' : 'ok') : '';
+    }
+
+    function syncVehicleWarning() {
+        const cat = createForm.elements.category.value;
+        const cyc = createForm.elements.cycle.value;
+        const calc = createForm.elements.calculation.value;
+        vehicleWarning.hidden = !(cat === 'MANDATORY' && cyc === 'MONTHLY' && calc === 'VEHICLE');
+    }
+    createForm.elements.category.addEventListener('change', syncVehicleWarning);
+    createForm.elements.cycle.addEventListener('change', syncVehicleWarning);
+    createForm.elements.calculation.addEventListener('change', syncVehicleWarning);
+    syncVehicleWarning();
+
+    document.querySelector('#logout-btn').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+        location.assign('/login.html');
+    });
 
     async function request(path = '', method = 'GET', data) {
         const options = { method, credentials: 'same-origin' };
@@ -102,9 +148,9 @@
         button.textContent = title;
         button.addEventListener('click', async () => {
             button.disabled = true;
-            message.textContent = '';
+            setMessage('');
             try { await handler(); }
-            catch (error) { message.textContent = error.message; }
+            catch (error) { setMessage(error.message, true); }
             finally { button.disabled = false; }
         });
         container.append(button);
@@ -138,13 +184,21 @@
                 editedItem = item;
                 priceError.textContent = '';
                 document.querySelector('#price-title').textContent = `Đổi đơn giá — ${item.name}`;
+                const lower = item.name.toLowerCase();
+                if (lower.includes('dịch vụ') || lower.includes('dich vu')) {
+                    priceHint.textContent = 'Gợi ý quy định: Phí dịch vụ từ 2.500 đến 16.500 đ/m².';
+                } else if (lower.includes('quản lý') || lower.includes('quan ly')) {
+                    priceHint.textContent = 'Gợi ý quy định: Phí quản lý tối thiểu 7.000 đ/m².';
+                } else {
+                    priceHint.textContent = '';
+                }
                 priceForm.elements.unit_price_vnd.value = item.unit_price_vnd;
                 priceDialog.showModal();
             });
             action(controls, item.active ? 'Ngừng áp dụng' : 'Bật lại', async () => {
                 const updated = await request(`/${item.id}/status`, 'PATCH', { active: !item.active });
                 await loadCatalog();
-                message.textContent = updated.message;
+                setMessage(updated.message);
             });
             action(controls, 'Lịch sử', () => showHistory(item));
         }
@@ -162,13 +216,14 @@
         const form = event.currentTarget;
         const button = form.querySelector('button');
         button.disabled = true;
-        message.textContent = '';
+        setMessage('');
         try {
             const result = await request('', 'POST', formValues(form));
             form.reset();
+            syncVehicleWarning();
             await loadCatalog();
-            message.textContent = result.message;
-        } catch (error) { message.textContent = error.message; }
+            setMessage(result.message);
+        } catch (error) { setMessage(error.message, true); }
         finally { button.disabled = false; }
     });
 
@@ -183,14 +238,15 @@
             priceDialog.close();
             await loadCatalog();
             if (!document.querySelector('#history').hidden) await showHistory(item);
-            message.textContent = result.message;
+            setMessage(result.message);
         } catch (error) {
-            (priceDialog.open ? priceError : message).textContent = error.message;
+            if (priceDialog.open) priceError.textContent = error.message;
+            else setMessage(error.message, true);
         } finally { button.disabled = false; }
     });
 
     document.querySelector('#cancel-price').addEventListener('click', () => priceDialog.close());
-    loadCatalog().catch((error) => { message.textContent = error.message; });
+    loadCatalog().catch((error) => { setMessage(error.message, true); });
 </script>
 </body>
 </html>

@@ -158,6 +158,23 @@ void testUs05Scenarios()
     assert(all_future[0].status == TemporaryResidencyStatus::kEnded);
     assert(all_future[1].status == TemporaryResidencyStatus::kEnded);
 
+    // Non-residing (moved-out) resident cannot record new temporary residency -> 409 Conflict
+    auto add_second = service.addResident(
+        "tok_bqt", "0803", ResidentInput{"Le Minh Tam", "1995-04-12", "Nam", "Em", "001095012345"},
+        today, t0);
+    assert(add_second.success);
+    std::uint64_t moved_id = service.getHouseholdDetails("0803")->residents[1].resident_id;
+    assert(controller
+               .handleRecordResidentMoveOut("tok_bqt", moved_id, "2026-11-20", "Ha Noi",
+                                            std::nullopt, t0)
+               .status_code == 201);
+    auto non_residing_temp = controller.handleRecordTemporaryResidency(
+        "tok_bqt", moved_id,
+        TemporaryResidencyInput{TemporaryResidencyType::kTemporaryAbsence, "2026-12-01",
+                                "2026-12-10", "Du lich", "", "Hue"},
+        today, t0);
+    assert(!non_residing_temp.success && non_residing_temp.status_code == 409);
+
     std::cout << "[PASS] US-05: All 6 Gherkin scenarios & API contract checks passed.\n";
 }
 

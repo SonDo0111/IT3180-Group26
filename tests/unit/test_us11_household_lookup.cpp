@@ -59,19 +59,22 @@ void testUs11Scenarios()
     InMemoryHouseholdRepository hh_repo;
     InMemoryPaymentHistoryProvider pay_provider;
 
-    Household hh1{"1205", 12, 75.0, "Nguyễn Văn An", "0901234567", "2025-02-01",
-                  HouseholdStatus::kActive, {}};
-    Household hh2{"1502", 15, 90.0, "Trần Thị Bình", "0912345678", "2025-01-10",
-                  HouseholdStatus::kActive, {}};
-    Household hh3{"0803", 8, 65.5, "Nguyễn Văn Cường", "0987654321", "2024-06-15",
-                  HouseholdStatus::kMovedOut, {}};
+    Household hh1{
+        "1205", 12, 75.0, "Nguyễn Văn An", "0901234567", "2025-02-01", HouseholdStatus::kActive,
+        {}};
+    Household hh2{
+        "1502", 15, 90.0, "Trần Thị Bình", "0912345678", "2025-01-10", HouseholdStatus::kActive,
+        {}};
+    Household hh3{
+        "0803", 8, 65.5, "Nguyễn Văn Cường", "0987654321", "2024-06-15", HouseholdStatus::kMovedOut,
+        {}};
     hh_repo.saveHousehold(hh1);
     hh_repo.saveHousehold(hh2);
     hh_repo.saveHousehold(hh3);
 
-    pay_provider.addPaymentRecord(PaymentHistoryRecord{
-        "RCP-001", "INV-2026-10-1205", "1205", "2026-10", 450000, "2026-10-05", "TRANSFER",
-        "PAID"});
+    pay_provider.addPaymentRecord(PaymentHistoryRecord{"RCP-001", "INV-2026-10-1205", "1205",
+                                                       "2026-10", 450000, "2026-10-05", "TRANSFER",
+                                                       "PAID"});
     pay_provider.addPaymentRecord(PaymentHistoryRecord{
         "RCP-002", "INV-2026-11-1205", "1205", "2026-11", 450000, "2026-11-04", "CASH", "PAID"});
 
@@ -84,8 +87,8 @@ void testUs11Scenarios()
     assert(r_unauth.status_code == 401);
 
     // US-11 Scenario 1: Search by apartment code (both BQT and ThuQuy allowed)
-    auto s1_apt = controller.handleSearchHouseholds("tok_cashier", HouseholdSearchQuery{"1205"},
-                                                    t0);
+    auto s1_apt =
+        controller.handleSearchHouseholds("tok_cashier", HouseholdSearchQuery{"1205"}, t0);
     assert(s1_apt.success && s1_apt.status_code == 200);
     assert(s1_apt.data.has_value() && s1_apt.data->size() == 1);
     assert(s1_apt.data->at(0).apartment_code == "1205");
@@ -98,11 +101,12 @@ void testUs11Scenarios()
     assert(s5_unaccent.data.has_value() && s5_unaccent.data->size() == 2);
 
     // Also test Vietnamese đ/Đ folding ("dang" -> "Đặng")
-    Household hh4{"1804", 18, 88.0, "Đặng Minh Đức", "0933222111", "2025-04-01",
-                  HouseholdStatus::kActive, {}};
+    Household hh4{
+        "1804", 18, 88.0, "Đặng Minh Đức", "0933222111", "2025-04-01", HouseholdStatus::kActive,
+        {}};
     hh_repo.saveHousehold(hh4);
-    auto s5_d = controller.handleSearchHouseholds("tok_bqt", HouseholdSearchQuery{"dang minh duc"},
-                                                  t0);
+    auto s5_d =
+        controller.handleSearchHouseholds("tok_bqt", HouseholdSearchQuery{"dang minh duc"}, t0);
     assert(s5_d.success && s5_d.data->size() == 1);
     assert(s5_d.data->at(0).apartment_code == "1804");
 
@@ -121,6 +125,11 @@ void testUs11Scenarios()
     auto s3_empty =
         controller.handleSearchHouseholds("tok_bqt", HouseholdSearchQuery{"khong ton tai"}, t0);
     assert(!s3_empty.success && s3_empty.status_code == 404);
+
+    // Non-Vietnamese Unicode query must also return 404 (not match all households!)
+    auto s3_unicode =
+        controller.handleSearchHouseholds("tok_bqt", HouseholdSearchQuery{"中文"}, t0);
+    assert(!s3_unicode.success && s3_unicode.status_code == 404);
 
     // US-11 Scenario 2: View household details and payment history
     auto s2_payments = controller.handleGetHouseholdPayments("tok_cashier", "1205", t0);
@@ -156,8 +165,9 @@ void testUs11Performance500Households()
             apt << std::setw(2) << std::setfill('0') << floor << std::setw(2) << std::setfill('0')
                 << unit;
             std::string head = (count == 499) ? "Nguyễn Văn Đặc Biệt" : ("Cư Dân Số " + apt.str());
-            Household hh{apt.str(), floor, 75.0, head, "0900000000", "2025-01-01",
-                         HouseholdStatus::kActive, {}};
+            Household hh{
+                apt.str(), floor, 75.0, head, "0900000000", "2025-01-01", HouseholdStatus::kActive,
+                {}};
             hh_repo.saveHousehold(hh);
             ++count;
         }

@@ -12,6 +12,13 @@ let canEdit = false;
 const app = $('#app');
 
 const GEN = { Nam: 'Nam', Nữ: 'Nữ', Khác: 'Khác' };
+const normalizeGender = (g) => {
+    const s = String(g || '').trim().toLowerCase();
+    if (s === 'nam') return 'Nam';
+    if (s === 'nu' || s === 'nữ') return 'Nữ';
+    if (s === 'khac' || s === 'khác') return 'Khác';
+    return g || '';
+};
 const EV = {
     TEMPORARY_STAY: 'Tạm trú',
     TEMPORARY_ABSENCE: 'Tạm vắng',
@@ -137,10 +144,10 @@ async function vList() {
     try { d = list(await api.households({ q, status })); }
     catch (error) { if (error.status !== 404) throw error; d = []; }
     $('#tb').innerHTML = d.length
-        ? `<table><thead><tr><th>Số căn hộ</th><th>Chủ hộ</th><th>Tầng</th><th class="r">Diện tích (m²)</th><th>SĐT</th><th>Bắt đầu cư trú</th></tr></thead><tbody>${d
+        ? `<table><thead><tr><th>Số căn hộ</th><th>Chủ hộ</th><th>Tầng</th><th class="r">Diện tích (m²)</th><th>SĐT</th><th>Bắt đầu cư trú</th><th>Trạng thái</th></tr></thead><tbody>${d
               .map(
                   (h) =>
-                      `<tr><td><a href="${hh(h.apartment_code)}">${esc(h.apartment_code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.floor)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone_number)}</td><td>${fd(h.move_in_date)}</td></tr>`
+                      `<tr><td><a href="${hh(h.apartment_code)}">${esc(h.apartment_code)}</a></td><td>${esc(h.head_name)}</td><td>${esc(h.floor)}</td><td class="r">${num(h.area_m2)}</td><td>${esc(h.phone_number)}</td><td>${fd(h.move_in_date)}</td><td>${h.status === 'ACTIVE' ? 'Đang cư trú' : 'Ngừng cư trú'}</td></tr>`
               )
               .join('')}</tbody></table>`
         : '<p class="empty">Không có hộ khẩu nào</p>';
@@ -187,7 +194,7 @@ async function vDetail(c) {
     }
     app.innerHTML =
         head('Hộ ' + h.apartment_code,'<a class="btn ghost" href="#/">← Danh sách</a>' + acts) +
-        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd><dt>Trạng thái</dt><dd>${h.status === 'ACTIVE' ? 'Đang cư trú' : 'Ngừng cư trú'}</dd></dl></div>` +
+        `<div class="card"><dl><dt>Số căn hộ</dt><dd>${esc(h.apartment_code)}</dd><dt>Tầng</dt><dd>${esc(h.floor)}</dd><dt>Chủ hộ</dt><dd>${esc(h.head_name)}</dd><dt>Diện tích</dt><dd>${num(h.area_m2)} m²</dd><dt>Số điện thoại</dt><dd>${esc(h.phone_number) || '—'}</dd><dt>Bắt đầu cư trú</dt><dd>${fd(h.move_in_date) || '—'}</dd>${h.move_out_date ? `<dt>Ngày chuyển đi</dt><dd>${fd(h.move_out_date)}</dd>` : ''}<dt>Số dư cấn trừ</dt><dd>${num(h.credit_balance_vnd ?? 0)} đ</dd><dt>Trạng thái</dt><dd>${h.status === 'ACTIVE' ? 'Đang cư trú' : 'Ngừng cư trú'}</dd></dl></div>` +
         (canEdit ? `<div class="card">${res}</div>` : '') +
         (archived.length ? `<div class="card"><h3>Nhân khẩu đã chuyển đi hoặc qua đời</h3><ul>${archived.map(r =>
             `<li>${esc(r.full_name)} (${r.status === 'DECEASED' ? 'Đã mất' : 'Đã chuyển đi'}) · <a href="${hh(c)}/r/${encodeURIComponent(r.resident_id)}/events">Lịch sử biến động</a></li>`).join('')}</ul></div>` : '') +
@@ -219,6 +226,21 @@ async function vMoveOut(c) {
     app.innerHTML = head('Hộ ' + c + ' chuyển đi') +
         `<form id="fm" class="card grid">${form(fields)}${actions(hh(c))}</form>`;
     const fm = $('#fm');
+    const syncSplitHeads = () => {
+        const checked = new Set(Array.from(fm.querySelectorAll('input[name="resident_ids"]:checked')).map((el) => el.value));
+        const newHead = $('#f_new_head_resident_id');
+        const remHead = $('#f_remaining_head_resident_id');
+        const prevNew = newHead.value;
+        const prevRem = remHead.value;
+        const movingList = residents.filter((r) => checked.has(String(r.resident_id)));
+        const stayingList = residents.filter((r) => !checked.has(String(r.resident_id)));
+        newHead.innerHTML = '<option value="">-- Chọn --</option>' + movingList.map((r) => `<option value="${r.resident_id}">${esc(r.full_name)}</option>`).join('');
+        remHead.innerHTML = '<option value="">-- Chọn --</option>' + stayingList.map((r) => `<option value="${r.resident_id}">${esc(r.full_name)}</option>`).join('');
+        if (movingList.some((r) => String(r.resident_id) === prevNew)) newHead.value = prevNew;
+        if (stayingList.some((r) => String(r.resident_id) === prevRem)) remHead.value = prevRem;
+    };
+    fm.querySelectorAll('input[name="resident_ids"]').forEach((cb) => cb.addEventListener('change', syncSplitHeads));
+    syncSplitHeads();
     bind(fm, async () => {
         const body = collect(fm, fields);
         try {
@@ -250,6 +272,21 @@ async function vSplit(c) {
             `<label><input type="checkbox" name="resident_ids" value="${esc(r.resident_id)}"> ${esc(r.full_name)}</label>`
         ).join(' ')}</fieldset>${actions(hh(c))}</form>`;
     const fm = $('#fm');
+    const syncSplitHeads = () => {
+        const checked = new Set(Array.from(fm.querySelectorAll('input[name="resident_ids"]:checked')).map((el) => el.value));
+        const newHead = $('#f_new_head_resident_id');
+        const remHead = $('#f_remaining_head_resident_id');
+        const prevNew = newHead.value;
+        const prevRem = remHead.value;
+        const movingList = residents.filter((r) => checked.has(String(r.resident_id)));
+        const stayingList = residents.filter((r) => !checked.has(String(r.resident_id)));
+        newHead.innerHTML = '<option value="">-- Chọn --</option>' + movingList.map((r) => `<option value="${r.resident_id}">${esc(r.full_name)}</option>`).join('');
+        remHead.innerHTML = '<option value="">-- Chọn --</option>' + stayingList.map((r) => `<option value="${r.resident_id}">${esc(r.full_name)}</option>`).join('');
+        if (movingList.some((r) => String(r.resident_id) === prevNew)) newHead.value = prevNew;
+        if (stayingList.some((r) => String(r.resident_id) === prevRem)) remHead.value = prevRem;
+    };
+    fm.querySelectorAll('input[name="resident_ids"]').forEach((cb) => cb.addEventListener('change', syncSplitHeads));
+    syncSplitHeads();
     bind(fm, async () => {
         const body = collect(fm, fields);
         body.floor = Number(body.apartment_code.slice(0,2));
@@ -308,9 +345,10 @@ async function findRes(c, id) {
 
 async function vResEdit(c, id) {
     const r = await findRes(c, id);
+    const normalized = { ...r, gender: normalizeGender(r.gender) };
     app.innerHTML =
         head('Sửa nhân khẩu — ' + r.full_name) +
-        `<form id="fm" class="card grid">${form(RF, r)}${actions(hh(c))}</form>`;
+        `<form id="fm" class="card grid">${form(RF, normalized)}${actions(hh(c))}</form>`;
     bind($('#fm'), async () => {
         await api.updateResident(id, collect($('#fm'), RF));
         toast('Đã cập nhật nhân khẩu');
@@ -330,8 +368,10 @@ async function vEvents(c, id) {
             d.length
                 ? `<table><thead><tr><th>Loại</th><th>Bắt đầu</th><th>Kết thúc</th><th>Trạng thái</th><th>Ghi chú</th><th>Người thực hiện</th></tr></thead><tbody>${d
                       .map(
-                          (e) =>
-                              `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${e.status ? (e.status === 'ENDED' ? 'Đã kết thúc' : 'Còn hiệu lực') : '—'}</td><td>${esc(e.note || e.destination_address)}</td><td>${esc(e.recorded_by)}</td></tr>`
+                          (e) => {
+                              const details = [e.note, e.permanent_address ? `Thường trú: ${e.permanent_address}` : '', e.destination_address ? `Nơi đến: ${e.destination_address}` : ''].filter(Boolean).join(' · ');
+                              return `<tr><td>${esc(EV[e.type] || e.type)}</td><td>${fd(e.start_date)}</td><td>${fd(e.end_date)}</td><td>${e.status ? (e.status === 'ENDED' ? 'Đã kết thúc' : 'Còn hiệu lực') : '—'}</td><td>${esc(details || '—')}</td><td>${esc(e.recorded_by)}</td></tr>`;
+                          }
                       )
                       .join('')}</tbody></table>`
                 : '<p class="empty">Chưa có sự kiện nào</p>'

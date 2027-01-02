@@ -70,8 +70,8 @@ Result InvoiceService::find(std::string_view token, std::int64_t id, InvoiceDeta
 
 Result InvoiceService::paymentActor(std::string_view token, std::string& actor)
 {
-    const auto access = auth_.authorizeAction(token, Permission::ManagePayment,
-                                              std::chrono::system_clock::now());
+    const auto access =
+        auth_.authorizeAction(token, Permission::ManagePayment, std::chrono::system_clock::now());
     if (!access.success) {
         return access;
     }
@@ -84,6 +84,12 @@ Result InvoiceService::paymentActor(std::string_view token, std::string& actor)
     }
     actor = session->username;
     return Result::ok();
+}
+
+Result InvoiceService::authorizeWrite(std::string_view token)
+{
+    std::string actor;
+    return paymentActor(token, actor);
 }
 
 Result InvoiceService::authorizeRead(std::string_view token)

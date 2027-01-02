@@ -7,7 +7,13 @@
     <style>
         [hidden] { display: none !important; }
         body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        main { max-width: 960px; margin: 32px auto; padding: 24px; background: white; }
+        header { background: #1e3a5f; color: white; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+        header h1 { margin: 0; font-size: 1.2rem; }
+        header nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+        header nav a { color: #dbeafe; text-decoration: none; font-size: 0.95rem; }
+        header nav a:hover { text-decoration: underline; }
+        header nav button { background: transparent; color: white; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 5px 10px; font-size: 0.9rem; cursor: pointer; }
+        main { max-width: 1020px; margin: 24px auto; padding: 24px; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
         button, input { font: inherit; padding: 8px; }
         form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
         .table-wrap { overflow-x: auto; }
@@ -15,14 +21,24 @@
         th, td { padding: 10px; border-bottom: 1px solid #dbe3ee; text-align: left; }
         @media print {
             body { background: white; }
-            main > :not(#receipt), #receipt button { display: none !important; }
+            header, main > :not(#receipt), #receipt button { display: none !important; }
         }
     </style>
 </head>
 <body>
+<header>
+    <h1>Thông báo phí — BlueMoon</h1>
+    <nav>
+        <a href="/login.html">Màn hình chính</a>
+        <a href="/household/index.html">Hộ khẩu</a>
+        <a href="/fees.html">Khoản thu</a>
+        <a href="/reports.html">Báo cáo thu</a>
+        <a href="/contributions.html">Đóng góp</a>
+        <a href="/residency-report.html">Nhân khẩu</a>
+        <button id="logout-btn" type="button">Đăng xuất</button>
+    </nav>
+</header>
 <main>
-    <a href="/">Về màn hình chính</a>
-    <h1>Thông báo phí</h1>
     <form id="period-form">
         <label for="period">Kỳ thu</label>
         <input id="period" type="month" required>
@@ -32,7 +48,7 @@
     <p id="message" role="status"></p>
     <div class="table-wrap">
         <table aria-label="Thông báo phí theo kỳ">
-            <thead><tr><th>Căn hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Tổng phải nộp</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
+            <thead><tr><th>Căn hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Tổng phải nộp</th><th>Còn phải nộp</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
             <tbody id="notice-list"></tbody>
         </table>
     </div>
@@ -175,7 +191,8 @@
     async function showReceipt(id) {
         const { data } = await request(`/receipts/${id}`);
         document.querySelector('#receipt-heading').textContent = `Biên lai #${data.id}`;
-        document.querySelector('#receipt-summary').textContent = `Căn hộ ${data.apartment_code}, kỳ ${data.period}. Thu lúc ${localTime(data.recorded_at)} bởi ${data.recorded_by}.`;
+        const headInfo = data.head_name ? ` (${data.head_name})` : '';
+        document.querySelector('#receipt-summary').textContent = `Căn hộ ${data.apartment_code}${headInfo}, kỳ ${data.period}. Thu lúc ${localTime(data.recorded_at)} bởi ${data.recorded_by}.`;
         document.querySelector('#receipt-amount').textContent = `Thực thu ${currency.format(data.amount_vnd)}. Cấn vào công nợ ${currency.format(data.applied_vnd)}. Số dư cộng thêm ${currency.format(data.excess_vnd)}.`;
         document.querySelector('#receipt-status').textContent = data.status === 'VOIDED'
             ? `Đã hủy lúc ${localTime(data.voided_at)} bởi ${data.voided_by}. Lý do: ${data.void_reason}` : '';
@@ -197,7 +214,7 @@
         for (const invoice of result.data) {
             const row = list.insertRow();
             cells(row, [invoice.apartment_code, invoice.period, invoice.due_date,
-                currency.format(invoice.outstanding_vnd), statuses[invoice.status]]);
+                currency.format(invoice.total_vnd), currency.format(invoice.outstanding_vnd), statuses[invoice.status]]);
             const button = document.createElement('button');
             button.type = 'button';
             button.textContent = 'Xem';
@@ -262,6 +279,10 @@
 
     document.querySelector('#cancel-void').addEventListener('click', () => voidDialog.close());
     document.querySelector('#print-receipt').addEventListener('click', () => window.print());
+    document.querySelector('#logout-btn').addEventListener('click', async () => {
+        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
+        location.assign('/login.html');
+    });
 
     document.querySelector('#period-form').addEventListener('submit', (event) => {
         event.preventDefault();
