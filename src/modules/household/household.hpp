@@ -34,8 +34,7 @@ public:
 
     // US-04: Add, update, and remove residents within a household
     Result addResident(std::string_view session_token, std::string_view apartment_code,
-                       const ResidentInput& input,
-                       const YmdDate& current_date = getCurrentDate(),
+                       const ResidentInput& input, const YmdDate& current_date = getCurrentDate(),
                        TimePoint now = std::chrono::system_clock::now());
 
     Result updateResident(std::string_view session_token, std::uint64_t resident_id,
@@ -58,17 +57,17 @@ public:
                               const YmdDate& current_date = getCurrentDate(),
                               TimePoint now = std::chrono::system_clock::now());
 
-    Result recordResidentMoveOut(
-        std::string_view session_token, std::uint64_t resident_id, std::string_view move_out_date,
-        std::string_view destination_address,
-        std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
-        TimePoint now = std::chrono::system_clock::now());
+    Result recordResidentMoveOut(std::string_view session_token, std::uint64_t resident_id,
+                                 std::string_view move_out_date,
+                                 std::string_view destination_address,
+                                 std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
+                                 TimePoint now = std::chrono::system_clock::now());
 
-    Result recordResidentDeath(
-        std::string_view session_token, std::uint64_t resident_id, std::string_view death_date,
-        const YmdDate& current_date = getCurrentDate(),
-        std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
-        TimePoint now = std::chrono::system_clock::now());
+    Result recordResidentDeath(std::string_view session_token, std::uint64_t resident_id,
+                               std::string_view death_date,
+                               const YmdDate& current_date = getCurrentDate(),
+                               std::optional<std::uint64_t> new_head_resident_id = std::nullopt,
+                               TimePoint now = std::chrono::system_clock::now());
 
     // Authorized queries aligned with docs/api-contract.md
     Result getHouseholdDetailsAuthorized(std::string_view session_token,
@@ -89,16 +88,17 @@ public:
                                    std::vector<Resident>& out_residents,
                                    TimePoint now = std::chrono::system_clock::now()) const;
 
-    Result getTemporaryResidencyHistoryAuthorized(
-        std::string_view session_token, std::uint64_t resident_id,
-        std::vector<TemporaryResidencyRecord>& out_records,
-        const YmdDate& current_date = getCurrentDate(),
-        TimePoint now = std::chrono::system_clock::now()) const;
+    Result
+    getTemporaryResidencyHistoryAuthorized(std::string_view session_token,
+                                           std::uint64_t resident_id,
+                                           std::vector<TemporaryResidencyRecord>& out_records,
+                                           const YmdDate& current_date = getCurrentDate(),
+                                           TimePoint now = std::chrono::system_clock::now()) const;
 
-    Result getResidentLifecycleEventsAuthorized(
-        std::string_view session_token, std::uint64_t resident_id,
-        std::vector<ResidentLifecycleEventRecord>& out_events,
-        TimePoint now = std::chrono::system_clock::now()) const;
+    Result
+    getResidentLifecycleEventsAuthorized(std::string_view session_token, std::uint64_t resident_id,
+                                         std::vector<ResidentLifecycleEventRecord>& out_events,
+                                         TimePoint now = std::chrono::system_clock::now()) const;
 
     // Direct repository queries (for internal module callers and unit tests)
     std::optional<Household> getHouseholdDetails(std::string_view apartment_code) const;
@@ -114,19 +114,16 @@ public:
     std::vector<Resident> getResidingResidents(std::string_view apartment_code) const;
     std::vector<ResidentLifecycleEventRecord>
     getResidentLifecycleEvents(std::uint64_t resident_id) const;
+    static bool isHeadRelation(std::string_view relation);
 
 private:
     static Result validateHouseholdInput(const HouseholdInput& input, int& out_floor,
                                          double& out_area);
-    static bool isHeadRelation(std::string_view relation);
-    Result handleResidentLifecycleExit(std::string_view session_token, std::uint64_t resident_id,
-                                       ResidentStatus target_status,
-                                       ResidentLifecycleEventType event_type,
-                                       std::string_view event_date_str,
-                                       std::string_view destination_address,
-                                       std::optional<YmdDate> max_allowed_date,
-                                       std::optional<std::uint64_t> new_head_resident_id,
-                                       TimePoint now);
+    Result handleResidentLifecycleExit(
+        std::string_view session_token, std::uint64_t resident_id, ResidentStatus target_status,
+        ResidentLifecycleEventType event_type, std::string_view event_date_str,
+        std::string_view destination_address, std::optional<YmdDate> max_allowed_date,
+        std::optional<std::uint64_t> new_head_resident_id, TimePoint now);
 
     ISessionAuthorizer& auth_service_;
     std::unique_ptr<IHouseholdRepository> owned_repository_{};

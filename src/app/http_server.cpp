@@ -187,6 +187,7 @@ int main()
     CROW_ROUTE(app, "/")([] { return webPage("web/login.html"); });
     CROW_ROUTE(app, "/index.html")([] { return webPage("web/index.html"); });
     CROW_ROUTE(app, "/login.html")([] { return webPage("web/login.html"); });
+    CROW_ROUTE(app, "/account.html")([] { return webPage("web/account.html"); });
     CROW_ROUTE(app,
                "/styles.css")([] { return webPage("web/styles.css", "text/css; charset=utf-8"); });
     CROW_ROUTE(app,
@@ -247,6 +248,10 @@ int main()
                     }
                     return jsonResponse(result.status_code, result.message);
                 }
+                const auto prior_token = sessionToken(request);
+                if (!prior_token.empty() && prior_token != result.session_token) {
+                    auth.logout(prior_token);
+                }
                 auto response = sessionResponse(*result.session);
                 response.set_header("Set-Cookie", "session_id=" + result.session_token +
                                                       "; Path=/; HttpOnly; SameSite=Strict");
@@ -278,21 +283,26 @@ int main()
     });
     CROW_ROUTE(app, "/api/auth/profile")
         .methods(crow::HTTPMethod::PUT)([&auth](const crow::request& request) {
-            const auto token = sessionToken(request);
-            const auto body = readAuthJson(request);
-            if (!body || body.size() != 3 || !hasText(body, "full_name") ||
-                !hasText(body, "phone") || !hasText(body, "email")) {
-                const auto access = auth.authorizeAction(token, Permission::ViewHousehold,
-                                                         std::chrono::system_clock::now());
-                if (!access.success) {
-                    return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+            try {
+                const auto token = sessionToken(request);
+                const auto body = readAuthJson(request);
+                if (!body || body.size() != 3 || !hasText(body, "full_name") ||
+                    !hasText(body, "phone") || !hasText(body, "email")) {
+                    const auto access = auth.authorizeAction(token, Permission::ViewHousehold,
+                                                             std::chrono::system_clock::now());
+                    if (!access.success) {
+                        return jsonResponse(errorCodeToHttpStatus(access.code), access.message);
+                    }
+                    return jsonResponse(400, "Chỉ gửi họ tên, số điện thoại và email.");
                 }
-                return jsonResponse(400, "Chỉ gửi họ tên, số điện thoại và email.");
+                return profileResponse(auth, token,
+                                       AccountContact{std::string{body["full_name"].s()},
+                                                      std::string{body["phone"].s()},
+                                                      std::string{body["email"].s()}});
             }
-            return profileResponse(auth, token,
-                                   AccountContact{std::string{body["full_name"].s()},
-                                                  std::string{body["phone"].s()},
-                                                  std::string{body["email"].s()}});
+            catch (const std::exception&) {
+                return serverError();
+            }
         });
 
     CROW_ROUTE(app, "/api/auth/register")

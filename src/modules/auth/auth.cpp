@@ -6,8 +6,10 @@ namespace it3180 {
 namespace {
 
 constexpr int kMaxFailedAttempts = 5;
+constexpr auto kFailureWindow = std::chrono::minutes{15};
 constexpr auto kLockDuration = std::chrono::minutes{15};
 constexpr auto kIdleTimeout = std::chrono::minutes{30};
+constexpr auto kAbsoluteTimeout = std::chrono::hours{8};
 
 bool validToken(std::string_view token)
 {
@@ -31,7 +33,13 @@ bool validToken(std::string_view token)
 
 bool isExpired(const AuthSession& session, TimePoint now)
 {
-    return now - session.last_activity_at >= kIdleTimeout;
+    if (now - session.last_activity_at >= kIdleTimeout) {
+        return true;
+    }
+    if (session.started_at != TimePoint{} && now - session.started_at >= kAbsoluteTimeout) {
+        return true;
+    }
+    return false;
 }
 
 Result unauthorized()
@@ -72,10 +80,10 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
     const std::string name = trimCopy(username);
     auto tx = repository_.begin();
     // Keep invalid inputs out of the SQL parameters and bcrypt's 72-byte truncation boundary.
-    if (name.empty() || name.size() > 64 || name.find('\0') != std::string::npos ||
-        !validBcryptInput(password)) {
-        const auto attempted =
-            name.find('\0') == std::string::npos ? std::string_view{name} : std::string_view{};
+    const bool valid_name_utf8 =
+        name.find('\0') == std::string::npos && utf8CodepointCount(name).has_value();
+    if (name.empty() || name.size() > 64 || !valid_name_utf8 || !validBcryptInput(password)) {
+        const auto attempted = valid_name_utf8 ? std::string_view{name} : std::string_view{};
         tx->appendLoginHistory(std::nullopt, attempted, "FAILED_INVALID_CREDENTIALS", now);
         tx->commit();
         return {400, "Vui long nhap ten dang nhap va mat khau hop le."};
@@ -106,7 +114,15 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
         }
         account->status = AccountStatus::kActive;
         account->failed_attempt_count = 0;
+        account->first_failed_attempt_at.reset();
         account->locked_until.reset();
+    }
+
+    // Expire stale failed-attempt counters outside the 15-minute sliding window (from feat/auth).
+    if (account->failed_attempt_count > 0 && account->first_failed_attempt_at &&
+        (now - *account->first_failed_attempt_at) > kFailureWindow) {
+        account->failed_attempt_count = 0;
+        account->first_failed_attempt_at.reset();
     }
 
     // US-01 AC #5: after five consecutive failures, block the sixth attempt for 15 minutes.
@@ -114,12 +130,16 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
         account->status = AccountStatus::kLocked;
         account->locked_until = now + kLockDuration;
         tx->updateAccount(*account, now);
+        tx->revokeOtherSessions(account->id, "", now);
         tx->appendLoginHistory(account->id, name, "FAILED_ACCOUNT_LOCKED", now);
         tx->commit();
         return {423, "Tai khoan bi khoa 15 phut.", {}, std::nullopt, account->locked_until};
     }
 
     if (!hasher_.verify(password, account->password_hash)) {
+        if (account->failed_attempt_count == 0 || !account->first_failed_attempt_at) {
+            account->first_failed_attempt_at = now;
+        }
         ++account->failed_attempt_count;
         tx->updateAccount(*account, now);
         tx->appendLoginHistory(account->id, name, "FAILED_INVALID_CREDENTIALS", now);
@@ -128,6 +148,7 @@ LoginResult AuthService::login(std::string_view username, std::string_view passw
     }
 
     account->failed_attempt_count = 0;
+    account->first_failed_attempt_at.reset();
     account->locked_until.reset();
     tx->updateAccount(*account, now);
     const auto token = tx->createSession(account->id, now);
@@ -194,12 +215,16 @@ Result AuthService::changePassword(std::string_view token, std::string_view old_
     // Khóa bản ghi tài khoản cho tới khi đổi mật khẩu xong để hai yêu cầu không ghi đè nhau.
     auto tx = repository_.begin();
     const auto session = tx->findSession(token);
-    if (!session || session->status != "ACTIVE" ||
-        session->account_status != AccountStatus::kActive) {
+    if (!session || session->status != "ACTIVE") {
         return unauthorized();
     }
     if (isExpired(*session, now)) {
         tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->account_status != AccountStatus::kActive) {
+        tx->endSession(token, "REVOKED", now);
         tx->commit();
         return unauthorized();
     }
@@ -221,6 +246,7 @@ Result AuthService::changePassword(std::string_view token, std::string_view old_
         return Result::fail("Mật khẩu mới phải khác mật khẩu hiện tại.");
     }
     tx->updatePassword(account->id, hasher_.hash(new_password), now);
+    tx->revokeOtherSessions(account->id, token, now);
     tx->touchSession(token, now);
     tx->commit();
     return Result::ok("Đổi mật khẩu thành công.");
@@ -254,7 +280,8 @@ Result AuthService::registerAccount(RegistrationRequest request, TimePoint now)
         return Result::fail("Mật khẩu phải có ít nhất 8 ký tự, gồm chữ hoa A-Z, chữ thường a-z "
                             "và chữ số, tối đa 72 byte.");
     }
-    if (request.code.size() != 8 || request.code.find('\0') != std::string::npos) {
+    if (request.code.size() != 8 || request.code.find('\0') != std::string::npos ||
+        !utf8CodepointCount(request.code)) {
         return Result::fail("Mã đăng ký phải có đúng 8 ký tự.");
     }
     auto tx = repository_.begin();
@@ -277,12 +304,16 @@ Result AuthService::issueRegistrationCode(std::string_view token, Role role, std
     }
     auto tx = repository_.begin();
     const auto session = tx->findSession(token);
-    if (!session || session->status != "ACTIVE" ||
-        session->account_status != AccountStatus::kActive) {
+    if (!session || session->status != "ACTIVE") {
         return unauthorized();
     }
     if (isExpired(*session, now)) {
         tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->account_status != AccountStatus::kActive) {
+        tx->endSession(token, "REVOKED", now);
         tx->commit();
         return unauthorized();
     }
@@ -304,12 +335,16 @@ Result AuthService::profile(std::string_view token, std::optional<AccountContact
     }
     auto tx = repository_.begin();
     const auto session = tx->findSession(token);
-    if (!session || session->status != "ACTIVE" ||
-        session->account_status != AccountStatus::kActive) {
+    if (!session || session->status != "ACTIVE") {
         return unauthorized();
     }
     if (isExpired(*session, now)) {
         tx->endSession(token, "EXPIRED", now);
+        tx->commit();
+        return unauthorized();
+    }
+    if (session->account_status != AccountStatus::kActive) {
+        tx->endSession(token, "REVOKED", now);
         tx->commit();
         return unauthorized();
     }

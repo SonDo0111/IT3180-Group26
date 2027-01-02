@@ -15,6 +15,7 @@ struct State {
     AuthAccount account{1, "admin",     "test-hash", Role::BQT, AccountStatus::kActive,
                         0, std::nullopt};
     std::unordered_map<std::string, AuthSession> sessions{};
+    int session_seq{0};
     std::vector<std::string> history{};
     std::optional<Role> registration_role{};
     bool registration_used{false};
@@ -80,10 +81,16 @@ public:
     }
     std::string createSession(std::int64_t, TimePoint now) override
     {
-        working_.sessions[std::string{kToken}] =
+        std::string token{kToken};
+        if (working_.session_seq > 0) {
+            const char hex[] = "0123456789abcdef";
+            token.back() = hex[working_.session_seq & 0xf];
+        }
+        ++working_.session_seq;
+        working_.sessions[token] =
             AuthSession{SessionInfo{working_.account.username, working_.account.role},
-                        working_.account.status, "ACTIVE", now};
-        return std::string{kToken};
+                        working_.account.status, "ACTIVE", now, now};
+        return token;
     }
     std::optional<AuthSession> findSession(std::string_view token) override
     {
@@ -103,6 +110,14 @@ public:
     void endSession(std::string_view token, std::string_view status, TimePoint) override
     {
         working_.sessions.at(std::string{token}).status = std::string{status};
+    }
+    void revokeOtherSessions(std::int64_t, std::string_view keep_token, TimePoint) override
+    {
+        for (auto& [tok, sess] : working_.sessions) {
+            if (sess.status == "ACTIVE" && (keep_token.empty() || tok != keep_token)) {
+                sess.status = "REVOKED";
+            }
+        }
     }
     void commit() override { state_ = working_; }
 
@@ -180,11 +195,12 @@ void testAuthorizationAndSession()
     assert(auth.authorizeAction(token, Permission::ViewHousehold, now + minutes{88}).code ==
            ErrorCode::kUnauthorized);
     assert(repo.state.sessions.at(token).status == "EXPIRED");
-    assert(auth.login("admin", "test-password", now).status_code == 200);
-    assert(auth.logout(token, now).success);
-    assert(repo.state.sessions.at(token).status == "LOGGED_OUT");
-    assert(!auth.getSessionInfo(token).has_value());
-    assert(auth.authorizeAction(token, Permission::ViewHousehold, now).code ==
+    const auto relogin = auth.login("admin", "test-password", now);
+    assert(relogin.status_code == 200);
+    assert(auth.logout(relogin.session_token, now).success);
+    assert(repo.state.sessions.at(relogin.session_token).status == "LOGGED_OUT");
+    assert(!auth.getSessionInfo(relogin.session_token).has_value());
+    assert(auth.authorizeAction(relogin.session_token, Permission::ViewHousehold, now).code ==
            ErrorCode::kUnauthorized);
 }
 
@@ -252,6 +268,61 @@ void testRegistration()
     assert(!auth.registerAccount(request, now).success);
 }
 
+void testAuthSecurityRegressions()
+{
+    FakeRepository repo;
+    FakeHasher hasher;
+    AuthService auth(repo, hasher);
+    const auto now = system_clock::now();
+
+    // Invalid UTF-8 in username or registration code returns 400 (never crashes DB).
+    assert(auth.login("\xff\xfe", "test-password", now).status_code == 400);
+    RegistrationRequest bad_code{"Lê Minh",
+                                 "utf8user",
+                                 "0912345678",
+                                 "NewPassword2",
+                                 "NewPassword2",
+                                 Role::ThuQuy,
+                                 "ABCD\xff\xfe"
+                                 "12"};
+    assert(auth.registerAccount(bad_code, now).code == ErrorCode::kInvalidInput);
+
+    // 15-minute sliding window resets stale failed attempts instead of locking later.
+    for (int i = 0; i < 5; ++i) {
+        assert(auth.login("admin", "wrong", now).status_code == 401);
+    }
+    assert(repo.state.account.failed_attempt_count == 5);
+    const auto after_window = auth.login("admin", "test-password", now + minutes{16});
+    assert(after_window.status_code == 200);
+    assert(repo.state.account.failed_attempt_count == 0);
+
+    // 8-hour absolute session timeout expires an actively-refreshed session.
+    auto t = now + minutes{16};
+    const auto sess_token = after_window.session_token;
+    for (int step = 1; step <= 19; ++step) {
+        t += minutes{25};
+        assert(auth.authorizeAction(sess_token, Permission::ViewHousehold, t).success);
+    }
+    // 20 * 25 min = 500 min > 480 min (8 hours)
+    t += minutes{25};
+    assert(auth.authorizeAction(sess_token, Permission::ViewHousehold, t).code ==
+           ErrorCode::kUnauthorized);
+    assert(repo.state.sessions.at(sess_token).status == "EXPIRED");
+
+    // Password change revokes other active sessions while keeping current session active.
+    constexpr std::string_view old_pw = "OldPassword1";
+    constexpr std::string_view new_pw = "NewPassword2";
+    repo.state.account.password_hash = hasher.hash(old_pw);
+    const auto s1 = auth.login("admin", old_pw, t);
+    const auto s2 = auth.login("admin", old_pw, t);
+    assert(s1.status_code == 200 && s2.status_code == 200 && s1.session_token != s2.session_token);
+    assert(auth.changePassword(s1.session_token, old_pw, new_pw, new_pw, t).success);
+    assert(repo.state.sessions.at(s1.session_token).status == "ACTIVE");
+    assert(repo.state.sessions.at(s2.session_token).status == "REVOKED");
+    assert(auth.authorizeAction(s2.session_token, Permission::ViewHousehold, t).code ==
+           ErrorCode::kUnauthorized);
+}
+
 } // namespace
 
 int main()
@@ -260,5 +331,7 @@ int main()
     testAuthorizationAndSession();
     testChangePassword();
     testRegistration();
-    std::cout << "[PASS] US-01 login, lockout, audit, RBAC, idle timeout and logout.\n";
+    testAuthSecurityRegressions();
+    std::cout
+        << "[PASS] US-01 login, lockout, audit, RBAC, idle/absolute timeout, and regressions.\n";
 }

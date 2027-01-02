@@ -6,7 +6,8 @@ namespace it3180 {
 namespace {
 
 constexpr auto kOpen = "(c.state='REOPENED' OR (c.state='AUTO' AND "
-                       "c.end_date >= (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date))";
+                       "(clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date BETWEEN "
+                       "c.start_date AND c.end_date))";
 constexpr auto kReceipt =
     "SELECT r.id,r.campaign_id,c.name,r.apartment_code,r.head_name,r.amount_vnd,"
     "to_char(r.recorded_at AT TIME ZONE 'Asia/Ho_Chi_Minh','YYYY-MM-DD'),r.recorded_by "
@@ -88,11 +89,12 @@ Result PgContributionRepository::setOpen(std::int64_t id, bool open)
 {
     pqxx::connection connection(url_);
     pqxx::work tx(connection);
-    const auto updated = tx.exec(
-        "UPDATE contribution_campaigns SET state=CASE WHEN NOT $2::boolean THEN 'CLOSED' "
-        "WHEN end_date >= (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date THEN 'AUTO' "
-        "ELSE 'REOPENED' END WHERE id=$1 RETURNING id",
-        pqxx::params{id, open});
+    const auto updated =
+        tx.exec("UPDATE contribution_campaigns SET state=CASE WHEN NOT $2::boolean THEN 'CLOSED' "
+                "WHEN (clock_timestamp() AT TIME ZONE 'Asia/Ho_Chi_Minh')::date "
+                "BETWEEN start_date AND end_date THEN 'AUTO' "
+                "ELSE 'REOPENED' END WHERE id=$1 RETURNING id",
+                pqxx::params{id, open});
     if (updated.empty())
         return missingCampaign();
     tx.commit();

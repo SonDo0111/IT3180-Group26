@@ -353,6 +353,93 @@ void testApiContractController()
     std::cout << "[PASS] API Contract: All US-03 & US-04 endpoints & HTTP statuses passed.\n";
 }
 
+void testBusinessLogicRegressions()
+{
+    FakeSessionAuthorizer auth;
+    auth.addSession("tok_bqt", "bqt_admin", Role::BQT);
+    InMemoryHouseholdRepository repo;
+    HouseholdService service(auth, repo);
+    const TimePoint t0 = std::chrono::system_clock::now();
+    const YmdDate today{2026, 11, 26};
+
+    // "Chú họ" must not be misclassified as "Chủ hộ"
+    assert(HouseholdService::isHeadRelation("Chủ hộ"));
+    assert(HouseholdService::isHeadRelation("CHỦ HỘ"));
+    assert(HouseholdService::isHeadRelation("Chu ho"));
+    assert(HouseholdService::isHeadRelation("Chu hộ"));
+    assert(!HouseholdService::isHeadRelation("Chú họ"));
+    assert(!HouseholdService::isHeadRelation("CHÚ HỌ"));
+
+    // Integer overflow on floor and out-of-range area_m2 return InvalidInput instead of throwing
+    assert(service
+               .createHousehold("tok_bqt",
+                                HouseholdInput{"1401", "99999999999999", "60", "Tran A",
+                                               "0912345678", "2025-01-01"},
+                                t0)
+               .code == ErrorCode::kInvalidInput);
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "0.004", "Tran A", "0912345678", "2025-01-01"}, t0)
+               .code == ErrorCode::kInvalidInput);
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "1000000", "Tran A", "0912345678", "2025-01-01"},
+                   t0)
+               .code == ErrorCode::kInvalidInput);
+
+    // Create household + add head resident ("Chủ hộ") syncs head_name + allow "Chú họ"
+    assert(service
+               .createHousehold(
+                   "tok_bqt",
+                   HouseholdInput{"1401", "14", "75.5", "Tran Van Cu", "0912345678", "2025-01-01"},
+                   t0)
+               .success);
+    assert(service
+               .addResident(
+                   "tok_bqt", "1401",
+                   ResidentInput{"Tran Van Moi", "1980-01-01", "Nam", "Chủ hộ", "001080001401"},
+                   today, t0)
+               .success);
+    assert(repo.findHouseholdByCode("1401")->head_name == "Tran Van Moi");
+
+    // Adding a resident with relation "Chú họ" succeeds alongside existing "Chủ hộ"
+    assert(service
+               .addResident(
+                   "tok_bqt", "1401",
+                   ResidentInput{"Tran Van Chu", "1975-05-05", "Nam", "Chú họ", "001075001402"},
+                   today, t0)
+               .success);
+
+    // Demoting the sole "Chủ hộ" while other residing members remain is blocked with kConflict
+    const auto residents = repo.findResidentsByApartment("1401");
+    std::uint64_t head_id = 0;
+    for (const auto& r : residents) {
+        if (HouseholdService::isHeadRelation(r.relation_to_head)) {
+            head_id = r.resident_id;
+        }
+    }
+    assert(head_id != 0);
+    assert(service
+               .updateResident(
+                   "tok_bqt", head_id,
+                   ResidentInput{"Tran Van Moi", "1980-01-01", "Nam", "Thành viên", "001080001401"},
+                   today, t0)
+               .code == ErrorCode::kConflict);
+
+    // Updating household head_name syncs the residing head resident's full_name
+    assert(service
+               .updateHousehold("tok_bqt", "1401",
+                                HouseholdInput{"1401", "14", "75.5", "Tran Van Cap Nhat",
+                                               "0912345678", "2025-01-01"},
+                                t0)
+               .success);
+    assert(repo.findResidentById(head_id)->full_name == "Tran Van Cap Nhat");
+
+    std::cout << "[PASS] Household business logic regressions passed.\n";
+}
+
 } // namespace
 
 int main()
@@ -361,6 +448,7 @@ int main()
     testUs03Scenarios();
     testUs04Scenarios();
     testApiContractController();
+    testBusinessLogicRegressions();
     std::cout << "=== ALL US-03 & US-04 LAYERED & API UNIT TESTS PASSED ===\n";
     return 0;
 }

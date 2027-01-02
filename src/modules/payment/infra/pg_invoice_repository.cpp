@@ -325,13 +325,15 @@ Result PgInvoiceRepository::voidReceipt(std::int64_t id, std::string_view reason
 {
     pqxx::connection connection(connection_string_);
     pqxx::work tx(connection);
-    const auto household = tx.exec("SELECT h.apartment_code FROM receipts r JOIN invoices i"
-                                   " ON r.invoice_id=i.id JOIN households h USING(apartment_code) "
-                                   "WHERE r.id=$1 FOR UPDATE OF h",
-                                   pqxx::params{id});
+    const auto household =
+        tx.exec("SELECT h.apartment_code, r.invoice_id FROM receipts r JOIN invoices i"
+                " ON r.invoice_id=i.id JOIN households h USING(apartment_code) "
+                "WHERE r.id=$1 FOR UPDATE OF h",
+                pqxx::params{id});
     if (household.empty()) {
         return Result::fail("Không tìm thấy biên lai.", ErrorCode::kNotFound);
     }
+    const auto invoice_id = household[0][1].as<std::int64_t>();
     const auto rows =
         tx.exec("UPDATE receipts SET voided_at=clock_timestamp(),voided_by=$2,void_reason=$3"
                 " WHERE id=$1 AND voided_at IS NULL RETURNING excess_vnd",
@@ -347,10 +349,13 @@ Result PgInvoiceRepository::voidReceipt(std::int64_t id, std::string_view reason
             " updated_at=clock_timestamp() WHERE apartment_code=$1",
             pqxx::params{household[0][0].as<std::string>(), id, rows[0][0].as<std::int64_t>()});
     for (const auto& affected :
-         tx.exec("SELECT DISTINCT i.id, i.period_start FROM invoice_credit_applications c "
-                 "JOIN invoices i ON i.id=c.invoice_id WHERE c.receipt_id=$1 "
-                 "ORDER BY i.period_start, i.id",
-                 pqxx::params{id})) {
+         tx.exec("SELECT DISTINCT affected.id, affected.period_start FROM ("
+                 "  SELECT i.id, i.period_start FROM invoices i WHERE i.id=$2 "
+                 "  UNION "
+                 "  SELECT i.id, i.period_start FROM invoice_credit_applications c "
+                 "  JOIN invoices i ON i.id=c.invoice_id WHERE c.receipt_id=$1"
+                 ") affected ORDER BY affected.period_start, affected.id",
+                 pqxx::params{id, invoice_id})) {
         applyAvailableCredit(tx, affected[0].as<std::int64_t>(), true);
     }
     tx.commit();

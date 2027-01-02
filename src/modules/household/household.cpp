@@ -61,8 +61,23 @@ HouseholdService::HouseholdService(ISessionAuthorizer& auth_service,
 
 bool HouseholdService::isHeadRelation(std::string_view relation)
 {
-    const std::string norm = normalizeVietnameseFold(relation);
-    return norm == "chu ho" || norm == "chuho";
+    const std::string trimmed = trimCopy(relation);
+    const std::string norm = normalizeVietnameseFold(trimmed);
+    if (norm != "chu ho" && norm != "chuho") {
+        return false;
+    }
+    // Reject distinct Vietnamese kinship terms such as "Chú họ" that fold to "chu ho".
+    static constexpr std::string_view kNonHeadVowels[] = {
+        "ú", "Ú", "ù", "Ù", "ũ", "Ũ", "ụ", "Ụ", "ư", "Ư", "ứ", "Ứ", "ừ", "Ừ", "ử", "Ử", "ữ",
+        "Ữ", "ự", "Ự", "ó", "Ó", "ò", "Ò", "ỏ", "Ỏ", "õ", "Õ", "ọ", "Ọ", "ố", "Ố", "ồ", "Ồ",
+        "ổ", "Ổ", "ỗ", "Ỗ", "ơ", "Ơ", "ớ", "Ớ", "ờ", "Ờ", "ở", "Ở", "ỡ", "Ỡ", "ợ", "Ợ",
+    };
+    for (const auto vowel : kNonHeadVowels) {
+        if (trimmed.find(vowel) != std::string::npos) {
+            return false;
+        }
+    }
+    return true;
 }
 
 Result HouseholdService::validateHouseholdInput(const HouseholdInput& input, int& out_floor,
@@ -105,7 +120,7 @@ Result HouseholdService::validateHouseholdInput(const HouseholdInput& input, int
                             ErrorCode::kInvalidInput);
     }
 
-    if (!isAllDigits(flr_str)) {
+    if (!isAllDigits(flr_str) || flr_str.size() > 2) {
         return Result::fail("Tang phai la so nguyen hop le.", ErrorCode::kInvalidInput);
     }
     out_floor = std::stoi(flr_str);
@@ -115,10 +130,11 @@ Result HouseholdService::validateHouseholdInput(const HouseholdInput& input, int
             ErrorCode::kInvalidInput);
     }
 
-    // US-03 Scenario 4: Area must be a valid finite number > 0
+    // US-03 Scenario 4: Area must be a valid finite number matching NUMERIC(8,2) > 0
     auto parsed_area = parseDoubleStrict(area_str);
-    if (!parsed_area.has_value() || parsed_area.value() <= 0.0) {
-        return Result::fail("Dien tich can ho phai la so lon hon 0.", ErrorCode::kInvalidInput);
+    if (!parsed_area.has_value() || parsed_area.value() < 0.01 || parsed_area.value() > 999999.99) {
+        return Result::fail("Dien tich can ho phai nam trong khoang 0.01 den 999999.99 m2.",
+                            ErrorCode::kInvalidInput);
     }
     out_area = parsed_area.value();
 
@@ -214,6 +230,16 @@ Result HouseholdService::updateHousehold(std::string_view session_token,
     hh.move_in_date = trimCopy(updated_input.move_in_date);
 
     repository_.updateHousehold(hh);
+    if (hh.head_name != old_head) {
+        for (Resident res : repository_.findResidentsByApartment(target_apt)) {
+            if (res.status == ResidentStatus::kResiding && isHeadRelation(res.relation_to_head) &&
+                res.full_name != hh.head_name) {
+                res.full_name = hh.head_name;
+                repository_.updateResident(res);
+                break;
+            }
+        }
+    }
 
     std::string actor = "system";
     auto sess = auth_service_.getSessionInfo(session_token);
@@ -363,7 +389,14 @@ Result HouseholdService::addResident(std::string_view session_token,
     res.relation_to_head = relation;
     res.cccd = cccd;
 
+    const bool adding_head = isHeadRelation(res.relation_to_head);
+    const std::string added_name = res.full_name;
     repository_.addResident(apt, std::move(res));
+    if (adding_head && hh_opt->head_name != added_name) {
+        Household updated_hh = hh_opt.value();
+        updated_hh.head_name = added_name;
+        repository_.updateHousehold(updated_hh);
+    }
     return Result::ok("Them nhan khau vao ho thanh cong.");
 }
 
@@ -433,7 +466,24 @@ Result HouseholdService::updateResident(std::string_view session_token, std::uin
         }
     }
 
-    if (isHeadRelation(relation)) {
+    const bool was_head = isHeadRelation(existing_res_opt->relation_to_head);
+    const bool will_be_head = isHeadRelation(relation);
+    if (was_head && !will_be_head) {
+        auto residents = repository_.findResidentsByApartment(existing_res_opt->apartment_code);
+        bool has_other_residing = false;
+        for (const Resident& other : residents) {
+            if (other.resident_id != resident_id && other.status == ResidentStatus::kResiding) {
+                has_other_residing = true;
+                break;
+            }
+        }
+        if (has_other_residing) {
+            return Result::fail("Khong the doi quan he cua Chu ho hien tai khi ho con nhan khau "
+                                "khac dang cu tru.",
+                                ErrorCode::kConflict);
+        }
+    }
+    if (will_be_head) {
         auto residents = repository_.findResidentsByApartment(existing_res_opt->apartment_code);
         for (const Resident& other : residents) {
             if (other.resident_id != resident_id && other.status == ResidentStatus::kResiding &&
@@ -693,6 +743,9 @@ Result HouseholdService::handleResidentLifecycleExit(
         return Result::fail("Khong tim thay ho gia dinh.", ErrorCode::kNotFound);
     }
     Household hh = hh_opt.value();
+    if (hh.status == HouseholdStatus::kMovedOut) {
+        return Result::fail("Hộ đã ngừng cư trú, chỉ có thể tra cứu.", ErrorCode::kConflict);
+    }
 
     // US-17 Scenario 4: Event date cannot be earlier than birth date or household move_in_date
     auto bdate = parseIsoDate(res.birth_date);

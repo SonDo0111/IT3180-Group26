@@ -179,9 +179,14 @@ std::string field(const crow::json::rvalue& body, const char* name, bool allow_n
         return value.find('\0') == std::string::npos ? value : std::string{};
     }
     if (allow_number && node.t() == crow::json::type::Number) {
-        if (node.nt() == crow::json::num_type::Unsigned_integer)
-            return std::to_string(node.u());
-        return std::to_string(node.d());
+        try {
+            if (node.nt() == crow::json::num_type::Unsigned_integer)
+                return std::to_string(node.u());
+            return std::to_string(node.d());
+        }
+        catch (const std::out_of_range&) {
+            return {};
+        }
     }
     return {};
 }
@@ -223,7 +228,17 @@ ApiResponse<EmptyPayload> recordEvent(ISessionAuthorizer& auth, HouseholdControl
             }
             return {400, false, "Mã chủ hộ mới không hợp lệ.", std::nullopt};
         }
-        new_head = value.u();
+        try {
+            new_head = value.u();
+        }
+        catch (const std::out_of_range&) {
+            const auto access = auth.authorizeAction(token, Permission::ManageResident,
+                                                     std::chrono::system_clock::now());
+            if (!access.success) {
+                return {errorCodeToHttpStatus(access.code), false, access.message, std::nullopt};
+            }
+            return {400, false, "Mã chủ hộ mới không hợp lệ.", std::nullopt};
+        }
     }
     if (type == "MOVE_OUT")
         return c.handleRecordResidentMoveOut(token, id, field(b, "start_date"),
@@ -430,7 +445,7 @@ void registerHouseholdRoutes(crow::SimpleApp& app, ISessionAuthorizer& auth,
                 const auto* include_inactive = request.url_params.get("include_inactive");
                 if (result.success && include_inactive &&
                     std::string_view{include_inactive} == "1") {
-                    result.data = repo.findResidentsByApartment(code);
+                    result.data = repo.findResidentsByApartment(trimCopy(code));
                 }
                 return result;
             });

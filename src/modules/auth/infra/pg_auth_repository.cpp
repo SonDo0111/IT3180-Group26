@@ -68,7 +68,8 @@ public:
     {
         const auto rows =
             tx_.exec("SELECT id, username, password_hash, role, status, failed_attempt_count, "
-                     "EXTRACT(EPOCH FROM locked_until)::float8 FROM accounts "
+                     "EXTRACT(EPOCH FROM locked_until)::float8, "
+                     "EXTRACT(EPOCH FROM first_failed_attempt_at)::float8 FROM accounts "
                      "WHERE LOWER(username) = LOWER($1) FOR UPDATE",
                      pqxx::params{std::string{username}});
         if (rows.empty()) {
@@ -81,9 +82,13 @@ public:
                             parseRole(row[3].c_str()),
                             parseStatus(row[4].c_str()),
                             row[5].as<int>(),
+                            std::nullopt,
                             std::nullopt};
         if (!row[6].is_null()) {
             account.locked_until = fromEpoch(row[6].as<double>());
+        }
+        if (!row[7].is_null()) {
+            account.first_failed_attempt_at = fromEpoch(row[7].as<double>());
         }
         return account;
     }
@@ -92,15 +97,17 @@ public:
     {
         // Khai báo cùng kiểu ở mọi chỗ dùng tham số để PostgreSQL không suy ra hai kiểu khác nhau.
         tx_.exec("UPDATE accounts SET status=$2::varchar, failed_attempt_count=$3::smallint, "
-                 "first_failed_attempt_at=CASE WHEN $3::smallint=0 THEN NULL "
-                 "WHEN status='LOCKED' AND $2::varchar='ACTIVE' THEN to_timestamp($5::float8) "
-                 "ELSE COALESCE(first_failed_attempt_at,to_timestamp($5::float8)) END, "
+                 "first_failed_attempt_at=CASE WHEN $6::boolean THEN to_timestamp($7::float8) "
+                 "ELSE NULL END, "
                  "locked_until=CASE WHEN $2::varchar='LOCKED' THEN to_timestamp($4::float8) ELSE "
                  "NULL END, "
                  "updated_at=to_timestamp($5::float8), version=version+1 WHERE id=$1",
                  pqxx::params{account.id, statusName(account.status), account.failed_attempt_count,
-                              account.locked_until ? epoch(*account.locked_until) : 0.0,
-                              epoch(now)});
+                              account.locked_until ? epoch(*account.locked_until) : 0.0, epoch(now),
+                              account.first_failed_attempt_at.has_value(),
+                              account.first_failed_attempt_at
+                                  ? epoch(*account.first_failed_attempt_at)
+                                  : 0.0});
     }
 
     void appendLoginHistory(std::optional<std::int64_t> account_id, std::string_view username,
@@ -164,8 +171,9 @@ public:
     {
         return !tx_.exec("UPDATE registration_codes SET used_at=to_timestamp($3::float8)"
                          " WHERE code_hash=sha256(convert_to($1,'UTF8')) AND role=$2"
-                         " AND used_at IS NULL AND issued_at<=to_timestamp($3::float8) RETURNING "
-                         "code_hash",
+                         " AND used_at IS NULL AND issued_at<=to_timestamp($3::float8)"
+                         " AND issued_at > to_timestamp($3::float8) - INTERVAL '24 hours'"
+                         " RETURNING code_hash",
                          pqxx::params{std::string{code}, roleName(role), epoch(now)})
                     .empty();
     }
@@ -193,7 +201,8 @@ public:
     {
         const auto rows =
             tx_.exec("SELECT a.username, a.role, a.status, s.status, "
-                     "EXTRACT(EPOCH FROM s.last_activity_at)::float8 FROM sessions s "
+                     "EXTRACT(EPOCH FROM s.last_activity_at)::float8, "
+                     "EXTRACT(EPOCH FROM s.started_at)::float8 FROM sessions s "
                      "JOIN accounts a ON a.id=s.account_id WHERE s.id=$1::uuid FOR UPDATE OF s, a",
                      pqxx::params{std::string{token}});
         if (rows.empty()) {
@@ -202,7 +211,7 @@ public:
         const auto row = rows[0];
         return AuthSession{SessionInfo{row[0].as<std::string>(), parseRole(row[1].c_str())},
                            parseStatus(row[2].c_str()), row[3].as<std::string>(),
-                           fromEpoch(row[4].as<double>())};
+                           fromEpoch(row[4].as<double>()), fromEpoch(row[5].as<double>())};
     }
 
     void touchSession(std::string_view token, TimePoint now) override
@@ -218,6 +227,21 @@ public:
         tx_.exec("UPDATE sessions SET status=$2, ended_at=to_timestamp($3::float8) "
                  "WHERE id=$1::uuid AND status='ACTIVE'",
                  pqxx::params{std::string{token}, std::string{status}, epoch(now)});
+    }
+
+    void revokeOtherSessions(std::int64_t account_id, std::string_view keep_token,
+                             TimePoint now) override
+    {
+        if (keep_token.empty()) {
+            tx_.exec("UPDATE sessions SET status='REVOKED', ended_at=to_timestamp($2::float8) "
+                     "WHERE account_id=$1 AND status='ACTIVE'",
+                     pqxx::params{account_id, epoch(now)});
+        }
+        else {
+            tx_.exec("UPDATE sessions SET status='REVOKED', ended_at=to_timestamp($3::float8) "
+                     "WHERE account_id=$1 AND status='ACTIVE' AND id<>$2::uuid",
+                     pqxx::params{account_id, std::string{keep_token}, epoch(now)});
+        }
     }
 
     void commit() override { tx_.commit(); }

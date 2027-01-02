@@ -16,6 +16,7 @@ struct AuthAccount {
     AccountStatus status{AccountStatus::kDisabled};
     int failed_attempt_count{0};
     std::optional<TimePoint> locked_until{};
+    std::optional<TimePoint> first_failed_attempt_at{};
 };
 
 struct AuthSession {
@@ -23,6 +24,7 @@ struct AuthSession {
     AccountStatus account_status{AccountStatus::kDisabled};
     std::string status{};
     TimePoint last_activity_at{};
+    TimePoint started_at{};
 };
 
 struct RegistrationRequest {
@@ -56,7 +58,8 @@ public:
     virtual void updatePassword(std::int64_t account_id, std::string_view hash, TimePoint now) = 0;
     virtual std::optional<AccountContact> findContact(std::string_view username) = 0;
     virtual void updateContact(std::string_view username, const AccountContact& contact) = 0;
-    virtual std::string issueRegistrationCode(std::string_view issuer, Role role, TimePoint now) = 0;
+    virtual std::string issueRegistrationCode(std::string_view issuer, Role role,
+                                              TimePoint now) = 0;
     virtual bool useRegistrationCode(std::string_view code, Role role, TimePoint now) = 0;
     virtual bool insertAccount(const RegistrationRequest& request, std::string_view hash) = 0;
     virtual void appendLoginHistory(std::optional<std::int64_t> account_id,
@@ -66,6 +69,10 @@ public:
     virtual std::optional<AuthSession> findSession(std::string_view token) = 0;
     virtual void touchSession(std::string_view token, TimePoint now) = 0;
     virtual void endSession(std::string_view token, std::string_view status, TimePoint now) = 0;
+    virtual void revokeOtherSessions(std::int64_t /*account_id*/, std::string_view /*keep_token*/,
+                                     TimePoint /*now*/)
+    {
+    }
     virtual void commit() = 0;
 };
 

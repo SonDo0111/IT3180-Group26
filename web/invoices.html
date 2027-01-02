@@ -1,308 +1,685 @@
 <!doctype html>
 <html lang="vi">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Thông báo phí | BlueMoon</title>
-    <style>
-        [hidden] { display: none !important; }
-        body { margin: 0; background: #f1f5f9; color: #172033; font: 16px system-ui, sans-serif; }
-        header { background: #1e3a5f; color: white; padding: 12px 24px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-        header h1 { margin: 0; font-size: 1.2rem; }
-        header nav { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-        header nav a { color: #dbeafe; text-decoration: none; font-size: 0.95rem; }
-        header nav a:hover { text-decoration: underline; }
-        header nav button { background: transparent; color: white; border: 1px solid rgba(255,255,255,0.4); border-radius: 6px; padding: 5px 10px; font-size: 0.9rem; cursor: pointer; }
-        main { max-width: 1020px; margin: 24px auto; padding: 24px; background: white; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
-        button, input { font: inherit; padding: 8px; }
-        form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
-        .table-wrap { overflow-x: auto; }
-        table { width: 100%; border-collapse: collapse; }
-        th, td { padding: 10px; border-bottom: 1px solid #dbe3ee; text-align: left; }
-        @media print {
-            body { background: white; }
-            header, main > :not(#receipt), #receipt button { display: none !important; }
-        }
-    </style>
-</head>
-<body>
-<header>
-    <h1>Thông báo phí — BlueMoon</h1>
-    <nav>
-        <a href="/login.html">Màn hình chính</a>
-        <a href="/household/index.html">Hộ khẩu</a>
-        <a href="/fees.html">Khoản thu</a>
-        <a href="/reports.html">Báo cáo thu</a>
-        <a href="/contributions.html">Đóng góp</a>
-        <a href="/residency-report.html">Nhân khẩu</a>
-        <button id="logout-btn" type="button">Đăng xuất</button>
-    </nav>
-</header>
-<main>
-    <form id="period-form">
-        <label for="period">Kỳ thu</label>
-        <input id="period" type="month" required>
-        <button type="submit">Xem danh sách</button>
-        <button id="generate" type="button" hidden>Lập thông báo</button>
-    </form>
-    <p id="message" role="status"></p>
-    <div class="table-wrap">
-        <table aria-label="Thông báo phí theo kỳ">
-            <thead><tr><th>Căn hộ</th><th>Kỳ</th><th>Hạn nộp</th><th>Tổng phải nộp</th><th>Còn phải nộp</th><th>Trạng thái</th><th>Chi tiết</th></tr></thead>
-            <tbody id="notice-list"></tbody>
-        </table>
-    </div>
-    <section id="detail" hidden>
-        <h2 id="detail-title">Chi tiết</h2>
-        <p id="basis"></p>
-        <p id="balance"></p>
-        <form id="payment-form" hidden>
-            <label for="payment-amount">Số tiền thực thu (đồng)</label>
-            <input id="payment-amount" type="number" min="1" step="1" required>
-            <button type="submit">Ghi nhận thanh toán</button>
-        </form>
-        <div class="table-wrap">
-            <table aria-labelledby="detail-title">
-                <thead><tr><th>Khoản thu</th><th>Cách tính</th><th>Đơn giá</th><th>Thành tiền</th></tr></thead>
-                <tbody id="lines"></tbody>
-            </table>
-        </div>
-        <h3>Lịch sử thanh toán</h3>
-        <p id="no-payments" hidden>Chưa ghi nhận thanh toán.</p>
-        <div class="table-wrap">
-            <table aria-label="Lịch sử thanh toán">
-                <thead><tr><th>Biên lai</th><th>Thực thu</th><th>Thời điểm</th><th>Người thu</th><th>Trạng thái</th><th>Thao tác</th></tr></thead>
-                <tbody id="payments"></tbody>
-            </table>
-        </div>
-    </section>
-    <section id="receipt" hidden>
-        <h2 id="receipt-heading">Biên lai</h2>
-        <p id="receipt-summary"></p>
-        <p id="receipt-amount"></p>
-        <p id="receipt-status"></p>
-        <table aria-labelledby="receipt-heading">
-            <thead><tr><th>Khoản thu trong thông báo</th><th>Thành tiền</th></tr></thead>
-            <tbody id="receipt-lines"></tbody>
-        </table>
-        <button id="print-receipt" type="button">In biên lai</button>
-    </section>
-    <dialog id="void-dialog">
-        <h2>Hủy biên lai</h2>
-        <form id="void-form">
-            <label for="void-reason">Lý do</label>
-            <input id="void-reason" required maxlength="500">
-            <button type="submit">Xác nhận hủy</button>
-            <button id="cancel-void" type="button">Quay lại</button>
-        </form>
-        <p id="void-error" role="alert"></p>
-    </dialog>
-</main>
-<script>
-    const month = document.querySelector('#period');
-    const message = document.querySelector('#message');
-    const generate = document.querySelector('#generate');
-    const paymentForm = document.querySelector('#payment-form');
-    const paymentAmount = document.querySelector('#payment-amount');
-    const voidDialog = document.querySelector('#void-dialog');
-    const statuses = { UNPAID: 'Chưa nộp', PARTIAL: 'Nộp một phần', PAID: 'Đã nộp' };
-    let treasurer = false;
-    let activeInvoice = null;
-    let pendingPayment = null;
-    let voidId = null;
-    const now = new Date();
-    month.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-    const currency = new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' });
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Thông báo phí · BlueMoon</title>
+        <link rel="stylesheet" href="/styles.css" />
+        <style>
+            #payment-form {
+                display: flex;
+                gap: 10px;
+                flex-wrap: wrap;
+                align-items: center;
+                padding: 12px 14px;
+                margin: 14px 0;
+                background: var(--primary-soft);
+                border: 1px solid var(--primary-border);
+                border-radius: var(--radius-sm);
+            }
+            #payment-form input {
+                width: auto;
+                min-width: 180px;
+                background: var(--surface);
+            }
+            .detail-meta {
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+                gap: 10px;
+                margin: 0 0 14px;
+            }
+            .detail-meta p {
+                margin: 0;
+                padding: 10px 12px;
+                background: var(--surface-subtle);
+                border: 1px solid var(--border);
+                border-radius: var(--radius-sm);
+                font-size: 0.85rem;
+                color: var(--ink);
+                font-variant-numeric: tabular-nums;
+            }
+            .sub-heading {
+                margin: 18px 0 10px;
+                font-size: 0.9rem;
+                font-weight: 700;
+                color: var(--ink);
+            }
+            .notice-table th:nth-child(4),
+            .notice-table td:nth-child(4),
+            .notice-table th:nth-child(5),
+            .notice-table td:nth-child(5),
+            .lines-table th:nth-child(3),
+            .lines-table td:nth-child(3),
+            .lines-table th:nth-child(4),
+            .lines-table td:nth-child(4),
+            .payments-table th:nth-child(2),
+            .payments-table td:nth-child(2),
+            .receipt-table th:nth-child(2),
+            .receipt-table td:nth-child(2) {
+                text-align: right;
+                white-space: nowrap;
+            }
+            .notice-table td:nth-child(1),
+            .notice-table td:nth-child(4),
+            .notice-table td:nth-child(5),
+            .lines-table td:nth-child(4),
+            .payments-table td:nth-child(2),
+            .receipt-table td:nth-child(2) {
+                font-weight: 600;
+            }
+            #payments td:last-child {
+                display: flex;
+                gap: 6px;
+                flex-wrap: wrap;
+            }
+            #payments td:last-child button:nth-child(2) {
+                color: var(--err-ink);
+                border-color: var(--err-border);
+            }
+            #payments td:last-child button:nth-child(2):hover:not(:disabled) {
+                background: var(--err-bg);
+                border-color: #fca5a5;
+                color: var(--err-ink);
+            }
+            #receipt p {
+                margin: 0 0 6px;
+                font-size: 0.88rem;
+                color: var(--ink);
+                font-variant-numeric: tabular-nums;
+            }
+            #receipt-status:not(:empty) {
+                padding: 8px 12px;
+                border-radius: var(--radius-sm);
+                background: var(--err-bg);
+                border: 1px solid var(--err-border);
+                color: var(--err-ink);
+                margin-bottom: 12px;
+            }
+            .receipt-actions {
+                margin-top: 14px;
+            }
+            #void-form {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            @media print {
+                body {
+                    background: white;
+                }
+                main.container {
+                    max-width: none;
+                    padding: 0;
+                    margin: 0;
+                }
+                header,
+                main > :not(#receipt),
+                #receipt button {
+                    display: none !important;
+                }
+                #receipt {
+                    border: none;
+                    box-shadow: none;
+                    padding: 0;
+                }
+            }
+        </style>
+    </head>
+    <body>
+        <header class="topbar">
+            <div class="topbar-inner">
+                <a class="brand" href="/login.html">
+                    <span class="brand-mark" aria-hidden="true">BM</span>
+                    <h1 class="brand-title">BlueMoon</h1>
+                </a>
+                <nav class="nav-links" aria-label="Điều hướng">
+                    <a href="/login.html">Tổng quan</a>
+                    <a href="/household/index.html">Hộ khẩu</a>
+                    <a href="/fees.html">Khoản thu</a>
+                    <span class="nav-current" aria-current="page"
+                        >Thông báo phí</span
+                    >
+                    <a href="/reports.html">Báo cáo thu</a>
+                    <a href="/contributions.html">Đóng góp</a>
+                    <a id="nav-residency" href="/residency-report.html"
+                        >Nhân khẩu</a
+                    >
+                </nav>
+                <div class="topbar-right">
+                    <a class="topbar-account-link" href="/account.html#/profile"
+                        >Tài khoản</a
+                    >
+                    <button
+                        id="logout-btn"
+                        type="button"
+                        class="btn btn-secondary btn-sm"
+                    >
+                        Đăng xuất
+                    </button>
+                </div>
+            </div>
+        </header>
+        <main class="container stack">
+            <div class="page-header">
+                <h2 class="page-title">Thông báo phí</h2>
+                <form id="period-form" class="toolbar-inline">
+                    <label for="period"
+                        >Kỳ thu <input id="period" type="month" required
+                    /></label>
+                    <button type="submit" class="btn btn-secondary">Xem</button>
+                    <button
+                        id="generate"
+                        type="button"
+                        class="btn btn-primary"
+                        hidden
+                    >
+                        Lập thông báo
+                    </button>
+                </form>
+            </div>
 
-    async function request(path, data) {
-        const options = { credentials: 'same-origin' };
-        if (data) {
-            options.method = 'POST';
-            options.headers = { 'Content-Type': 'application/json' };
-            options.body = JSON.stringify(data);
-        }
-        const response = await fetch('/api' + path, options);
-        if (response.status === 401) {
-            location.assign('/login.html');
-            throw new Error('Phiên đăng nhập đã hết hạn.');
-        }
-        const result = await response.json();
-        if (!response.ok) {
-            const error = new Error(result.message);
-            error.data = result.data;
-            throw error;
-        }
-        return result;
-    }
+            <p id="message" class="status-bar" role="status"></p>
 
-    function cells(row, values) {
-        for (const value of values) row.insertCell().textContent = value;
-    }
+            <section class="card">
+                <div class="table-wrap">
+                    <table
+                        class="data-table notice-table"
+                        aria-label="Thông báo phí theo kỳ"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Căn hộ</th>
+                                <th>Kỳ</th>
+                                <th>Hạn nộp</th>
+                                <th>Phải nộp</th>
+                                <th>Còn nợ</th>
+                                <th>Trạng thái</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody id="notice-list"></tbody>
+                    </table>
+                </div>
+            </section>
 
-    async function showDetail(id) {
-        const [{ data: invoice }, { data: payments }] = await Promise.all([
-            request(`/invoices/${id}`), request(`/invoices/${id}/payments`)
-        ]);
-        activeInvoice = invoice;
-        document.querySelector('#detail-title').textContent = `Căn hộ ${invoice.apartment_code}`;
-        document.querySelector('#basis').textContent = `Diện tích ${invoice.area_m2} m². Thời gian cư trú ${invoice.occupied_days}/${invoice.period_days} ngày.`;
-        document.querySelector('#balance').textContent = `Đã nộp ${currency.format(invoice.paid_vnd)}. Cấn trừ ${currency.format(invoice.credit_vnd)}. Còn phải nộp ${currency.format(invoice.outstanding_vnd)}.`;
-        paymentForm.hidden = !treasurer || invoice.outstanding_vnd === 0;
-        paymentAmount.value = invoice.outstanding_vnd || '';
-        const lines = document.querySelector('#lines');
-        lines.replaceChildren();
-        for (const line of invoice.lines) {
-            const multiplier = line.calculation === 'AREA' ? `${invoice.area_m2} m² × ` : '';
-            cells(lines.insertRow(), [line.fee_name,
-                `${multiplier}${invoice.occupied_days}/${invoice.period_days} ngày × đơn giá`,
-                currency.format(line.unit_price_vnd), currency.format(line.amount_vnd)]);
-        }
-        const paymentRows = document.querySelector('#payments');
-        paymentRows.replaceChildren();
-        document.querySelector('#no-payments').hidden = payments.length > 0;
-        for (const receipt of payments) {
-            const row = paymentRows.insertRow();
-            cells(row, ['#' + receipt.id, currency.format(receipt.amount_vnd), localTime(receipt.recorded_at),
-                receipt.recorded_by, receipt.status === 'VOIDED' ? 'Đã hủy' : 'Có hiệu lực']);
-            const actions = row.insertCell();
-            addButton(actions, 'Xem biên lai', () => showReceipt(receipt.id).catch(showError));
-            if (treasurer && receipt.status === 'ACTIVE') {
-                addButton(actions, 'Hủy biên lai', () => {
-                    voidId = receipt.id;
-                    document.querySelector('#void-form').reset();
-                    document.querySelector('#void-error').textContent = '';
-                    voidDialog.showModal();
+            <section id="detail" class="card" hidden>
+                <h2 id="detail-title" class="card-title">Chi tiết</h2>
+                <div class="detail-meta">
+                    <p id="basis"></p>
+                    <p id="balance"></p>
+                </div>
+                <form id="payment-form" hidden>
+                    <label for="payment-amount">Số tiền thu (đồng)</label>
+                    <input
+                        id="payment-amount"
+                        type="number"
+                        min="1"
+                        step="1"
+                        required
+                    />
+                    <button type="submit" class="btn btn-primary">
+                        Ghi nhận thu
+                    </button>
+                </form>
+                <div class="table-wrap">
+                    <table
+                        class="data-table lines-table"
+                        aria-labelledby="detail-title"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Khoản thu</th>
+                                <th>Cách tính</th>
+                                <th>Đơn giá</th>
+                                <th>Thành tiền</th>
+                            </tr>
+                        </thead>
+                        <tbody id="lines"></tbody>
+                    </table>
+                </div>
+                <h3 class="sub-heading">Lịch sử thanh toán</h3>
+                <p id="no-payments" class="empty-note" hidden>
+                    Chưa có thanh toán.
+                </p>
+                <div class="table-wrap">
+                    <table
+                        class="data-table payments-table"
+                        aria-label="Lịch sử thanh toán"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Biên lai</th>
+                                <th>Thực thu</th>
+                                <th>Thời điểm</th>
+                                <th>Người thu</th>
+                                <th>Trạng thái</th>
+                                <th>Thao tác</th>
+                            </tr>
+                        </thead>
+                        <tbody id="payments"></tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section id="receipt" class="card" hidden>
+                <h2 id="receipt-heading" class="card-title">Biên lai</h2>
+                <p id="receipt-summary"></p>
+                <p id="receipt-amount"></p>
+                <p id="receipt-status"></p>
+                <div class="table-wrap" style="margin-top: 12px">
+                    <table
+                        class="data-table receipt-table"
+                        aria-labelledby="receipt-heading"
+                    >
+                        <thead>
+                            <tr>
+                                <th>Khoản thu</th>
+                                <th>Thành tiền</th>
+                            </tr>
+                        </thead>
+                        <tbody id="receipt-lines"></tbody>
+                    </table>
+                </div>
+                <div class="receipt-actions">
+                    <button
+                        id="print-receipt"
+                        type="button"
+                        class="btn btn-primary"
+                    >
+                        In biên lai
+                    </button>
+                </div>
+            </section>
+
+            <dialog id="void-dialog">
+                <h2>Hủy biên lai</h2>
+                <form id="void-form">
+                    <label for="void-reason">Lý do hủy</label>
+                    <input id="void-reason" required maxlength="500" />
+                    <div class="dialog-actions">
+                        <button
+                            id="cancel-void"
+                            type="button"
+                            class="btn btn-secondary"
+                        >
+                            Quay lại
+                        </button>
+                        <button type="submit" class="btn btn-danger">
+                            Xác nhận hủy
+                        </button>
+                    </div>
+                </form>
+                <p id="void-error" role="alert"></p>
+            </dialog>
+        </main>
+        <script>
+            const month = document.querySelector("#period");
+            const message = document.querySelector("#message");
+            const generate = document.querySelector("#generate");
+            const paymentForm = document.querySelector("#payment-form");
+            const paymentAmount = document.querySelector("#payment-amount");
+            const voidDialog = document.querySelector("#void-dialog");
+            const statuses = {
+                UNPAID: ["Chưa nộp", "err"],
+                PARTIAL: ["Một phần", "warn"],
+                PAID: ["Đã nộp", "ok"],
+            };
+            let treasurer = false;
+            let activeInvoice = null;
+            let pendingPayment = null;
+            let voidId = null;
+            const vnParts = new Intl.DateTimeFormat("en-CA", {
+                timeZone: "Asia/Ho_Chi_Minh",
+                year: "numeric",
+                month: "2-digit",
+            }).formatToParts();
+            month.value = `${vnParts.find((p) => p.type === "year").value}-${vnParts.find((p) => p.type === "month").value}`;
+            const currency = new Intl.NumberFormat("vi-VN", {
+                style: "currency",
+                currency: "VND",
+            });
+
+            function pill(text, tone) {
+                const span = document.createElement("span");
+                span.className = `pill pill-${tone}`;
+                span.textContent = text;
+                return span;
+            }
+
+            async function request(path, data) {
+                const options = { credentials: "same-origin" };
+                if (data) {
+                    options.method = "POST";
+                    options.headers = { "Content-Type": "application/json" };
+                    options.body = JSON.stringify(data);
+                }
+                const response = await fetch("/api" + path, options);
+                if (response.status === 401) {
+                    location.assign("/login.html");
+                    throw new Error("Phiên đăng nhập đã hết hạn.");
+                }
+                const result = await response.json();
+                if (!response.ok) {
+                    const error = new Error(result.message);
+                    error.status = response.status;
+                    error.data = result.data;
+                    throw error;
+                }
+                return result;
+            }
+
+            function cells(row, values) {
+                for (const value of values)
+                    row.insertCell().textContent = value;
+            }
+
+            async function showDetail(id) {
+                const [{ data: invoice }, { data: payments }] =
+                    await Promise.all([
+                        request(`/invoices/${id}`),
+                        request(`/invoices/${id}/payments`),
+                    ]);
+                activeInvoice = invoice;
+                document.querySelector("#detail-title").textContent =
+                    `Căn hộ ${invoice.apartment_code} · Kỳ ${invoice.period}`;
+                document.querySelector("#basis").textContent =
+                    `Diện tích ${invoice.area_m2} m² · Cư trú ${invoice.occupied_days}/${invoice.period_days} ngày`;
+                document.querySelector("#balance").textContent =
+                    `Đã nộp ${currency.format(invoice.paid_vnd)} · Cấn trừ ${currency.format(invoice.credit_vnd)} · Còn nợ ${currency.format(invoice.outstanding_vnd)}`;
+                paymentForm.hidden =
+                    !treasurer || invoice.outstanding_vnd === 0;
+                paymentAmount.value = invoice.outstanding_vnd || "";
+                const lines = document.querySelector("#lines");
+                lines.replaceChildren();
+                for (const line of invoice.lines) {
+                    const multiplier =
+                        line.calculation === "AREA"
+                            ? `${invoice.area_m2} m² × `
+                            : "";
+                    cells(lines.insertRow(), [
+                        line.fee_name,
+                        `${multiplier}${invoice.occupied_days}/${invoice.period_days} ngày × đơn giá`,
+                        currency.format(line.unit_price_vnd),
+                        currency.format(line.amount_vnd),
+                    ]);
+                }
+                const paymentRows = document.querySelector("#payments");
+                paymentRows.replaceChildren();
+                document.querySelector("#no-payments").hidden =
+                    payments.length > 0;
+                for (const receipt of payments) {
+                    const row = paymentRows.insertRow();
+                    cells(row, [
+                        "#" + receipt.id,
+                        currency.format(receipt.amount_vnd),
+                        localTime(receipt.recorded_at),
+                        receipt.recorded_by,
+                    ]);
+                    row.insertCell().append(
+                        pill(
+                            receipt.status === "VOIDED" ? "Đã hủy" : "Hiệu lực",
+                            receipt.status === "VOIDED" ? "err" : "ok",
+                        ),
+                    );
+                    const actions = row.insertCell();
+                    addButton(actions, "Biên lai", () =>
+                        showReceipt(receipt.id).catch(showError),
+                    );
+                    if (treasurer && receipt.status === "ACTIVE") {
+                        addButton(actions, "Hủy", () => {
+                            voidId = receipt.id;
+                            document.querySelector("#void-form").reset();
+                            document.querySelector("#void-error").textContent =
+                                "";
+                            voidDialog.showModal();
+                        });
+                    }
+                }
+                document.querySelector("#detail").hidden = false;
+            }
+
+            function localTime(value) {
+                return new Date(value).toLocaleString("vi-VN", {
+                    timeZone: "Asia/Ho_Chi_Minh",
                 });
             }
-        }
-        document.querySelector('#detail').hidden = false;
-    }
 
-    function localTime(value) { return new Date(value).toLocaleString('vi-VN'); }
-
-    function addButton(parent, title, handler) {
-        const button = document.createElement('button');
-        button.textContent = title;
-        button.type = 'button';
-        button.addEventListener('click', handler);
-        parent.append(button);
-    }
-
-    async function showReceipt(id) {
-        const { data } = await request(`/receipts/${id}`);
-        document.querySelector('#receipt-heading').textContent = `Biên lai #${data.id}`;
-        const headInfo = data.head_name ? ` (${data.head_name})` : '';
-        document.querySelector('#receipt-summary').textContent = `Căn hộ ${data.apartment_code}${headInfo}, kỳ ${data.period}. Thu lúc ${localTime(data.recorded_at)} bởi ${data.recorded_by}.`;
-        document.querySelector('#receipt-amount').textContent = `Thực thu ${currency.format(data.amount_vnd)}. Cấn vào công nợ ${currency.format(data.applied_vnd)}. Số dư cộng thêm ${currency.format(data.excess_vnd)}.`;
-        document.querySelector('#receipt-status').textContent = data.status === 'VOIDED'
-            ? `Đã hủy lúc ${localTime(data.voided_at)} bởi ${data.voided_by}. Lý do: ${data.void_reason}` : '';
-        const lines = document.querySelector('#receipt-lines');
-        lines.replaceChildren();
-        for (const line of data.lines) cells(lines.insertRow(), [line.fee_name, currency.format(line.amount_vnd)]);
-        document.querySelector('#receipt').hidden = false;
-    }
-
-    async function load() {
-        message.textContent = '';
-        document.querySelector('#detail').hidden = true;
-        document.querySelector('#receipt').hidden = true;
-        activeInvoice = null;
-        const list = document.querySelector('#notice-list');
-        list.replaceChildren();
-        const result = await request('/invoices?' + new URLSearchParams({ period: month.value }));
-        if (!result.data.length) message.textContent = 'Chưa có thông báo phí trong kỳ này.';
-        for (const invoice of result.data) {
-            const row = list.insertRow();
-            cells(row, [invoice.apartment_code, invoice.period, invoice.due_date,
-                currency.format(invoice.total_vnd), currency.format(invoice.outstanding_vnd), statuses[invoice.status]]);
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.textContent = 'Xem';
-            button.addEventListener('click', () => showDetail(invoice.id).catch(showError));
-            row.insertCell().append(button);
-        }
-    }
-
-    function showError(error) { message.textContent = error.message; }
-
-    paymentForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const id = activeInvoice?.id;
-        const amount = Number(paymentAmount.value);
-        if (!id || !Number.isSafeInteger(amount) || amount <= 0) {
-            showError(new Error('Nhập số tiền nguyên dương hợp lệ.'));
-            return;
-        }
-        if (!pendingPayment || pendingPayment.id !== id || pendingPayment.amount !== amount) {
-            pendingPayment = { id, amount, requestId: crypto.randomUUID() };
-        }
-        const requestId = pendingPayment.requestId;
-        const button = paymentForm.querySelector('button');
-        button.disabled = true;
-        try {
-            const body = { amount_vnd: amount, request_id: requestId };
-            let result;
-            try {
-                result = await request(`/invoices/${id}/payments`, body);
-            } catch (error) {
-                if (!error.data?.excess_vnd) throw error;
-                if (!window.confirm(`Khoản thu dư ${currency.format(error.data.excess_vnd)}. Xác nhận ghi vào số dư hộ?`)) return;
-                result = await request(`/invoices/${id}/payments`, { ...body, confirm_excess: true });
+            function addButton(parent, title, handler) {
+                const button = document.createElement("button");
+                button.textContent = title;
+                button.type = "button";
+                button.addEventListener("click", handler);
+                parent.append(button);
             }
-            pendingPayment = null;
-            await load();
-            await showDetail(id);
-            await showReceipt(result.data.receipt_id);
-            message.textContent = result.message;
-        } catch (error) { showError(error); }
-        finally { button.disabled = false; }
-    });
 
-    document.querySelector('#void-form').addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const id = activeInvoice?.id;
-        const receiptId = voidId;
-        const button = event.currentTarget.querySelector('button[type="submit"]');
-        button.disabled = true;
-        try {
-            const result = await request(`/receipts/${receiptId}/void`, { reason: document.querySelector('#void-reason').value });
-            voidDialog.close();
-            await load();
-            if (id) await showDetail(id);
-            await showReceipt(receiptId);
-            message.textContent = result.message;
-        } catch (error) {
-            if (voidDialog.open) document.querySelector('#void-error').textContent = error.message;
-            else showError(error);
-        } finally { button.disabled = false; }
-    });
+            async function showReceipt(id) {
+                const { data } = await request(`/receipts/${id}`);
+                document.querySelector("#receipt-heading").textContent =
+                    `Biên lai #${data.id}`;
+                const headInfo = data.head_name ? ` (${data.head_name})` : "";
+                document.querySelector("#receipt-summary").textContent =
+                    `Căn hộ ${data.apartment_code}${headInfo} · Kỳ ${data.period} · ${localTime(data.recorded_at)} · ${data.recorded_by}`;
+                document.querySelector("#receipt-amount").textContent =
+                    `Thực thu ${currency.format(data.amount_vnd)} · Cấn nợ ${currency.format(data.applied_vnd)} · Dư ${currency.format(data.excess_vnd)}`;
+                document.querySelector("#receipt-status").textContent =
+                    data.status === "VOIDED"
+                        ? `Đã hủy lúc ${localTime(data.voided_at)} bởi ${data.voided_by}. Lý do: ${data.void_reason}`
+                        : "";
+                const lines = document.querySelector("#receipt-lines");
+                lines.replaceChildren();
+                for (const line of data.lines)
+                    cells(lines.insertRow(), [
+                        line.fee_name,
+                        currency.format(line.amount_vnd),
+                    ]);
+                document.querySelector("#receipt").hidden = false;
+            }
 
-    document.querySelector('#cancel-void').addEventListener('click', () => voidDialog.close());
-    document.querySelector('#print-receipt').addEventListener('click', () => window.print());
-    document.querySelector('#logout-btn').addEventListener('click', async () => {
-        try { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); } catch (_) {}
-        location.assign('/login.html');
-    });
+            async function load() {
+                message.textContent = "";
+                document.querySelector("#detail").hidden = true;
+                document.querySelector("#receipt").hidden = true;
+                activeInvoice = null;
+                const list = document.querySelector("#notice-list");
+                list.replaceChildren();
+                const result = await request(
+                    "/invoices?" + new URLSearchParams({ period: month.value }),
+                );
+                if (!result.data.length)
+                    message.textContent = "Chưa có thông báo phí trong kỳ này.";
+                for (const invoice of result.data) {
+                    const row = list.insertRow();
+                    cells(row, [
+                        invoice.apartment_code,
+                        invoice.period,
+                        invoice.due_date,
+                        currency.format(invoice.total_vnd),
+                        currency.format(invoice.outstanding_vnd),
+                    ]);
+                    const [label, tone] = statuses[invoice.status] || [
+                        invoice.status,
+                        "muted",
+                    ];
+                    row.insertCell().append(pill(label, tone));
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.textContent = "Chi tiết";
+                    button.addEventListener("click", () =>
+                        showDetail(invoice.id).catch(showError),
+                    );
+                    row.insertCell().append(button);
+                }
+            }
 
-    document.querySelector('#period-form').addEventListener('submit', (event) => {
-        event.preventDefault();
-        load().catch(showError);
-    });
-    generate.addEventListener('click', async () => {
-        if (!month.reportValidity()) return;
-        generate.disabled = true;
-        try {
-            const result = await request('/invoices/generate', { period: month.value });
-            await load();
-            message.textContent = `Đã lập ${result.data.created}, đã có ${result.data.existing}. ${result.message}`;
-        } catch (error) { showError(error); }
-        finally { generate.disabled = false; }
-    });
-    request('/auth/me').then(({ data }) => {
-        treasurer = data.role === 'THU_QUY';
-        generate.hidden = !treasurer;
-        return load();
-    }).catch(showError);
-</script>
-</body>
+            function showError(error) {
+                message.textContent = error.message;
+            }
+
+            function generateRequestId() {
+                if (
+                    globalThis.crypto &&
+                    typeof globalThis.crypto.randomUUID === "function"
+                ) {
+                    return globalThis.crypto.randomUUID();
+                }
+                const bytes = new Uint8Array(16);
+                if (
+                    globalThis.crypto &&
+                    typeof globalThis.crypto.getRandomValues === "function"
+                ) {
+                    globalThis.crypto.getRandomValues(bytes);
+                } else {
+                    for (let i = 0; i < 16; i += 1)
+                        bytes[i] = Math.floor(Math.random() * 256);
+                }
+                bytes[6] = (bytes[6] & 0x0f) | 0x40;
+                bytes[8] = (bytes[8] & 0x3f) | 0x80;
+                const hex = Array.from(bytes, (b) =>
+                    b.toString(16).padStart(2, "0"),
+                ).join("");
+                return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+            }
+
+            paymentForm.addEventListener("submit", async (event) => {
+                event.preventDefault();
+                const id = activeInvoice?.id;
+                const amount = Number(paymentAmount.value);
+                if (!id || !Number.isSafeInteger(amount) || amount <= 0) {
+                    showError(new Error("Nhập số tiền nguyên dương hợp lệ."));
+                    return;
+                }
+                if (
+                    !pendingPayment ||
+                    pendingPayment.id !== id ||
+                    pendingPayment.amount !== amount
+                ) {
+                    pendingPayment = {
+                        id,
+                        amount,
+                        requestId: generateRequestId(),
+                    };
+                }
+                const requestId = pendingPayment.requestId;
+                const button = paymentForm.querySelector("button");
+                button.disabled = true;
+                try {
+                    const body = { amount_vnd: amount, request_id: requestId };
+                    let result;
+                    try {
+                        result = await request(
+                            `/invoices/${id}/payments`,
+                            body,
+                        );
+                    } catch (error) {
+                        if (!error.data?.excess_vnd) throw error;
+                        if (
+                            !window.confirm(
+                                `Khoản thu dư ${currency.format(error.data.excess_vnd)}. Xác nhận ghi vào số dư hộ?`,
+                            )
+                        )
+                            return;
+                        result = await request(`/invoices/${id}/payments`, {
+                            ...body,
+                            confirm_excess: true,
+                        });
+                    }
+                    pendingPayment = null;
+                    await load();
+                    await showDetail(id);
+                    await showReceipt(result.data.receipt_id);
+                    message.textContent = result.message;
+                } catch (error) {
+                    if (error.status === 409 && !error.data?.excess_vnd)
+                        pendingPayment = null;
+                    showError(error);
+                } finally {
+                    button.disabled = false;
+                }
+            });
+
+            document
+                .querySelector("#void-form")
+                .addEventListener("submit", async (event) => {
+                    event.preventDefault();
+                    const id = activeInvoice?.id;
+                    const receiptId = voidId;
+                    const button = event.currentTarget.querySelector(
+                        'button[type="submit"]',
+                    );
+                    button.disabled = true;
+                    try {
+                        const result = await request(
+                            `/receipts/${receiptId}/void`,
+                            {
+                                reason: document.querySelector("#void-reason")
+                                    .value,
+                            },
+                        );
+                        voidDialog.close();
+                        await load();
+                        if (id) await showDetail(id);
+                        await showReceipt(receiptId);
+                        message.textContent = result.message;
+                    } catch (error) {
+                        if (voidDialog.open)
+                            document.querySelector("#void-error").textContent =
+                                error.message;
+                        else showError(error);
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+
+            document
+                .querySelector("#cancel-void")
+                .addEventListener("click", () => voidDialog.close());
+            document
+                .querySelector("#print-receipt")
+                .addEventListener("click", () => window.print());
+            document
+                .querySelector("#logout-btn")
+                .addEventListener("click", async () => {
+                    try {
+                        await fetch("/api/auth/logout", {
+                            method: "POST",
+                            credentials: "same-origin",
+                        });
+                    } catch (_) {}
+                    location.assign("/login.html");
+                });
+
+            document
+                .querySelector("#period-form")
+                .addEventListener("submit", (event) => {
+                    event.preventDefault();
+                    load().catch(showError);
+                });
+            generate.addEventListener("click", async () => {
+                if (!month.reportValidity()) return;
+                generate.disabled = true;
+                try {
+                    const result = await request("/invoices/generate", {
+                        period: month.value,
+                    });
+                    await load();
+                    message.textContent = `Đã lập ${result.data.created}, đã có ${result.data.existing}. ${result.message}`;
+                } catch (error) {
+                    showError(error);
+                } finally {
+                    generate.disabled = false;
+                }
+            });
+            request("/auth/me")
+                .then(({ data }) => {
+                    treasurer = data.role === "THU_QUY";
+                    generate.hidden = !treasurer;
+                    if (data.role !== "BQT") {
+                        const nav = document.querySelector("#nav-residency");
+                        if (nav) nav.hidden = true;
+                    }
+                    return load();
+                })
+                .catch(showError);
+        </script>
+    </body>
 </html>

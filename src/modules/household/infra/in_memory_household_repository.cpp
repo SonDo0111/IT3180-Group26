@@ -1,5 +1,7 @@
 #include "modules/household/infra/in_memory_household_repository.hpp"
 
+#include "modules/household/household.hpp"
+
 #include <utility>
 
 namespace it3180 {
@@ -124,9 +126,8 @@ std::uint64_t InMemoryHouseholdRepository::addResident(std::string_view apartmen
 bool InMemoryHouseholdRepository::updateResident(const Resident& updated_resident)
 {
     const auto is_residing_head = [](const Resident& resident) {
-        const std::string relation = normalizeVietnameseFold(resident.relation_to_head);
         return resident.status == ResidentStatus::kResiding &&
-               (relation == "chu ho" || relation == "chuho");
+               HouseholdService::isHeadRelation(resident.relation_to_head);
     };
 
     for (auto& [apt_code, hh] : households_) {

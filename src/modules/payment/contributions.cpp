@@ -34,11 +34,14 @@ Result ContributionService::list(std::string_view token, std::string_view from, 
     const auto allowed = access(token, Permission::ViewReport);
     if (!allowed.success)
         return allowed;
-    if ((!from.empty() && !parseIsoDate(from)) || (!to.empty() && !parseIsoDate(to)) ||
-        (!from.empty() && !to.empty() && to < from)) {
+    const auto clean_from = trimCopy(from);
+    const auto clean_to = trimCopy(to);
+    if ((!clean_from.empty() && !parseIsoDate(clean_from)) ||
+        (!clean_to.empty() && !parseIsoDate(clean_to)) ||
+        (!clean_from.empty() && !clean_to.empty() && clean_to < clean_from)) {
         return Result::fail("Khoảng ngày xem thống kê không hợp lệ.");
     }
-    campaigns = repository_.list(from, to);
+    campaigns = repository_.list(clean_from, clean_to);
     return Result::ok();
 }
 
@@ -59,6 +62,8 @@ Result ContributionService::create(std::string_view token, ContributionCampaignI
         *partner_chars == 0 || *partner_chars > 160) {
         return Result::fail("Nhập tên quỹ và đơn vị phối hợp, tối đa 160 ký tự mỗi trường.");
     }
+    input.start_date = trimCopy(input.start_date);
+    input.end_date = trimCopy(input.end_date);
     if (!parseIsoDate(input.start_date) || !parseIsoDate(input.end_date) ||
         input.end_date < input.start_date) {
         return Result::fail("Ngày bắt đầu và ngày kết thúc không hợp lệ.");

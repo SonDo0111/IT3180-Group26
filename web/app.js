@@ -2,7 +2,10 @@
 
 (() => {
     const $ = (id) => document.getElementById(id);
-    const money = new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" });
+    const money = new Intl.NumberFormat("vi-VN", {
+        style: "currency",
+        currency: "VND",
+    });
 
     const el = {
         shellNav: $("shell-nav"),
@@ -77,7 +80,9 @@
     let initialProfile = null;
 
     const authChannel =
-        typeof BroadcastChannel === "function" ? new BroadcastChannel("bluemoon-auth") : null;
+        typeof BroadcastChannel === "function"
+            ? new BroadcastChannel("bluemoon-auth")
+            : null;
 
     function notifyOtherTabs(type, message = "") {
         if (authChannel) {
@@ -126,17 +131,16 @@
     function applyRoleBadge(badgeNode, role) {
         if (!badgeNode) return;
         if (role === "BQT") {
-            badgeNode.textContent = "BQT · Ban quản trị";
+            badgeNode.textContent = "BQT";
             badgeNode.className = "badge badge-bqt";
         } else {
-            badgeNode.textContent = "THU_QUY · Thủ quỹ";
+            badgeNode.textContent = "Thủ quỹ";
             badgeNode.className = "badge badge-thuquy";
         }
     }
 
     function formatCodeForHumans(code) {
-        const clean = String(code || "").trim();
-        return clean.length === 8 ? `${clean.slice(0, 4)}-${clean.slice(4)}` : clean;
+        return String(code || "").trim();
     }
 
     async function apiRequest(path, { method = "GET", body = null } = {}) {
@@ -155,7 +159,8 @@
                 status: 0,
                 payload: {
                     success: false,
-                    message: "Không thể kết nối máy chủ. Kiểm tra apartment_server đang chạy.",
+                    message:
+                        "Không thể kết nối máy chủ. Kiểm tra apartment_server đang chạy.",
                 },
             };
         }
@@ -185,6 +190,11 @@
             links.push({ href: "/residency-report.html", label: "Nhân khẩu" });
         }
         el.shellNav.replaceChildren();
+        const home = document.createElement("span");
+        home.className = "nav-current";
+        home.setAttribute("aria-current", "page");
+        home.textContent = "Tổng quan";
+        el.shellNav.append(home);
         for (const item of links) {
             const a = document.createElement("a");
             a.href = item.href;
@@ -214,7 +224,7 @@
         setVisible(el.shellNav, false);
         setVisible(el.shellUser, false);
 
-        el.changePwForm.reset();
+        if (el.changePwForm) el.changePwForm.reset();
         clearMessage(el.pwAlert);
         clearMessage(el.codeAlert);
         clearMessage(el.profileAlert);
@@ -236,7 +246,10 @@
     async function loadProfile() {
         const res = await apiRequest("/api/auth/profile");
         if (res.status === 401) {
-            kickToLogin("info", "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+            kickToLogin(
+                "info",
+                "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+            );
             return;
         }
         if (!res.ok || !res.payload?.data) return;
@@ -247,11 +260,12 @@
             email: p.email || "",
         };
         if (el.sessionFullname) {
-            el.sessionFullname.textContent = p.full_name ? `(${p.full_name})` : "";
+            el.sessionFullname.textContent = p.full_name || "";
         }
         if (el.profileUsername) el.profileUsername.value = p.username || "";
         if (el.profileRole) el.profileRole.value = roleLabel(p.role);
-        if (el.profileFullName) el.profileFullName.value = initialProfile.full_name;
+        if (el.profileFullName)
+            el.profileFullName.value = initialProfile.full_name;
         if (el.profilePhone) el.profilePhone.value = initialProfile.phone;
         if (el.profileEmail) el.profileEmail.value = initialProfile.email;
         if (el.profileSubmit) el.profileSubmit.disabled = true;
@@ -267,47 +281,63 @@
     }
 
     async function loadKpis() {
+        if (
+            !el.kpiHouseholds ||
+            !el.kpiCollectionRate ||
+            !el.kpiDebt ||
+            !el.kpiCampaigns
+        ) {
+            return;
+        }
         const period = currentMonthPeriod();
         const [hhRes, repRes, campRes] = await Promise.all([
             apiRequest("/api/households?status=ACTIVE"),
-            apiRequest("/api/reports/summary?period=" + encodeURIComponent(period)),
+            apiRequest(
+                "/api/reports/summary?period=" + encodeURIComponent(period),
+            ),
             apiRequest("/api/contributions/campaigns"),
         ]);
 
         if (hhRes.ok && Array.isArray(hhRes.payload?.data)) {
             const count = hhRes.payload.data.length;
             el.kpiHouseholds.textContent = String(count);
-            el.kpiHouseholdsSub.textContent = `${count} căn hộ đang cư trú`;
+            el.kpiHouseholdsSub.textContent = "căn hộ đang cư trú";
         } else if (hhRes.status === 404) {
             el.kpiHouseholds.textContent = "0";
-            el.kpiHouseholdsSub.textContent = "Chưa có hộ đang cư trú";
+            el.kpiHouseholdsSub.textContent = "Chưa có dữ liệu";
         } else {
             el.kpiHouseholds.textContent = "—";
-            el.kpiHouseholdsSub.textContent = "Không tải được dữ liệu hộ khẩu";
+            el.kpiHouseholdsSub.textContent = "Không tải được";
         }
 
         if (repRes.ok && repRes.payload?.data) {
             const r = repRes.payload.data;
             el.kpiCollectionRate.textContent = `${Number(r.collection_rate || 0).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%`;
-            el.kpiCollectionSub.textContent = `Đã thu ${money.format(r.collected_vnd || 0)} / ${money.format(r.due_vnd || 0)}`;
-            const debtTotal = (r.debts || []).reduce((sum, d) => sum + Number(d.outstanding_vnd || 0), 0);
+            el.kpiCollectionSub.textContent = `${money.format(r.collected_vnd || 0)} / ${money.format(r.due_vnd || 0)}`;
+            const debtTotal = (r.debts || []).reduce(
+                (sum, d) => sum + Number(d.outstanding_vnd || 0),
+                0,
+            );
             el.kpiDebt.textContent = money.format(debtTotal);
-            el.kpiDebtSub.textContent = `${(r.debts || []).length} thông báo còn nợ (${period})`;
+            el.kpiDebtSub.textContent = `${(r.debts || []).length} hộ còn nợ · ${period}`;
         } else {
             el.kpiCollectionRate.textContent = "—";
-            el.kpiCollectionSub.textContent = `Chưa có dữ liệu kỳ ${period}`;
+            el.kpiCollectionSub.textContent = `Chưa có kỳ ${period}`;
             el.kpiDebt.textContent = "—";
-            el.kpiDebtSub.textContent = `Chưa có công nợ kỳ ${period}`;
+            el.kpiDebtSub.textContent = `Chưa có kỳ ${period}`;
         }
 
         if (campRes.ok && Array.isArray(campRes.payload?.data)) {
             const openCount = campRes.payload.data.filter((c) => c.open).length;
-            const totalVnd = campRes.payload.data.reduce((sum, c) => sum + Number(c.total_vnd || 0), 0);
+            const totalVnd = campRes.payload.data.reduce(
+                (sum, c) => sum + Number(c.total_vnd || 0),
+                0,
+            );
             el.kpiCampaigns.textContent = `${openCount} đang mở`;
-            el.kpiCampaignsSub.textContent = `Tổng vận động ${money.format(totalVnd)}`;
+            el.kpiCampaignsSub.textContent = `Tổng ${money.format(totalVnd)}`;
         } else {
             el.kpiCampaigns.textContent = "—";
-            el.kpiCampaignsSub.textContent = "Không tải được đợt đóng góp";
+            el.kpiCampaignsSub.textContent = "Không tải được";
         }
     }
 
@@ -343,11 +373,10 @@
         const res = await apiRequest("/api/health");
         if (res.ok && res.payload && res.payload.success) {
             el.healthPill.className = "health-pill health-ok";
-            el.healthText.textContent = "Hệ thống & CSDL sẵn sàng";
+            el.healthText.textContent = "Sẵn sàng";
         } else {
             el.healthPill.className = "health-pill health-down";
-            el.healthText.textContent =
-                (res.payload && res.payload.message) || "CSDL chưa sẵn sàng";
+            el.healthText.textContent = "Lỗi CSDL";
         }
     }
 
@@ -363,10 +392,20 @@
 
     async function performLogout(triggerButton) {
         setBusy(triggerButton, true, "Đang đăng xuất...");
+        let res;
         try {
-            await apiRequest("/api/auth/logout", { method: "POST" });
+            res = await apiRequest("/api/auth/logout", { method: "POST" });
         } finally {
             setBusy(triggerButton, false);
+        }
+        if (!res.ok && res.status !== 401) {
+            showMessage(
+                el.globalBanner,
+                "error",
+                res.payload?.message ||
+                    "Không thể đăng xuất. Vui lòng thử lại.",
+            );
+            return;
         }
         notifyOtherTabs("logout", "Bạn đã đăng xuất từ tab khác.");
         kickToLogin("info", "Đã đăng xuất thành công.");
@@ -383,7 +422,10 @@
             const revealing = target.type === "password";
             target.type = revealing ? "text" : "password";
             btn.textContent = revealing ? "Ẩn" : "Hiện";
-            btn.setAttribute("aria-label", revealing ? "Ẩn mật khẩu" : "Hiện mật khẩu");
+            btn.setAttribute(
+                "aria-label",
+                revealing ? "Ẩn mật khẩu" : "Hiện mật khẩu",
+            );
         });
     });
 
@@ -395,7 +437,11 @@
         const username = el.loginUsername.value.trim();
         const password = el.loginPassword.value;
         if (!username || !password) {
-            showMessage(el.loginAlert, "error", "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.");
+            showMessage(
+                el.loginAlert,
+                "error",
+                "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.",
+            );
             return;
         }
 
@@ -411,7 +457,11 @@
             notifyOtherTabs("login");
             showDashboardView(res.payload.data);
         } else {
-            showMessage(el.loginAlert, "error", res.payload?.message || "Đăng nhập thất bại.");
+            showMessage(
+                el.loginAlert,
+                "error",
+                res.payload?.message || "Đăng nhập thất bại.",
+            );
         }
     });
 
@@ -421,7 +471,11 @@
 
         const data = Object.fromEntries(new FormData(el.registerForm));
         if (data.password !== data.confirmation) {
-            showMessage(el.registerAlert, "error", "Mật khẩu xác nhận không khớp.");
+            showMessage(
+                el.registerAlert,
+                "error",
+                "Mật khẩu xác nhận không khớp.",
+            );
             return;
         }
 
@@ -445,19 +499,36 @@
             el.registerForm.reset();
             switchAuthTab("login");
             showAuthView(registeredUsername);
-            showMessage(el.loginAlert, "success", res.payload?.message || "Đăng ký thành công. Vui lòng đăng nhập.");
+            showMessage(
+                el.loginAlert,
+                "success",
+                res.payload?.message ||
+                    "Đăng ký thành công. Vui lòng đăng nhập.",
+            );
         } else {
-            showMessage(el.registerAlert, "error", res.payload?.message || "Đăng ký thất bại.");
+            showMessage(
+                el.registerAlert,
+                "error",
+                res.payload?.message || "Đăng ký thất bại.",
+            );
         }
     });
 
-    if (el.logoutBtn) el.logoutBtn.addEventListener("click", () => performLogout(el.logoutBtn));
-    if (el.shellLogout) el.shellLogout.addEventListener("click", () => performLogout(el.shellLogout));
+    if (el.logoutBtn)
+        el.logoutBtn.addEventListener("click", () =>
+            performLogout(el.logoutBtn),
+        );
+    if (el.shellLogout)
+        el.shellLogout.addEventListener("click", () =>
+            performLogout(el.shellLogout),
+        );
 
     if (el.profileForm) {
-        [el.profileFullName, el.profilePhone, el.profileEmail].forEach((input) => {
-            if (input) input.addEventListener("input", syncProfileDirty);
-        });
+        [el.profileFullName, el.profilePhone, el.profileEmail].forEach(
+            (input) => {
+                if (input) input.addEventListener("input", syncProfileDirty);
+            },
+        );
         el.profileForm.addEventListener("submit", async (event) => {
             event.preventDefault();
             clearMessage(el.profileAlert);
@@ -476,43 +547,65 @@
                 return;
             }
             if (res.ok) {
-                showMessage(el.profileAlert, "success", res.payload?.message || "Đã cập nhật thông tin cá nhân.");
+                showMessage(
+                    el.profileAlert,
+                    "success",
+                    res.payload?.message || "Đã cập nhật thông tin cá nhân.",
+                );
                 await loadProfile();
             } else {
-                showMessage(el.profileAlert, "error", res.payload?.message || "Không thể cập nhật thông tin.");
+                showMessage(
+                    el.profileAlert,
+                    "error",
+                    res.payload?.message || "Không thể cập nhật thông tin.",
+                );
             }
         });
     }
 
-    el.changePwForm.addEventListener("submit", async (event) => {
-        event.preventDefault();
-        clearMessage(el.pwAlert);
-        const data = Object.fromEntries(new FormData(el.changePwForm));
-        if (data.new_password !== data.confirmation) {
-            showMessage(el.pwAlert, "error", "Mật khẩu xác nhận không khớp.");
-            return;
-        }
-        setBusy(el.pwSubmit, true, "Đang cập nhật...");
-        const res = await apiRequest("/api/auth/password", {
-            method: "PUT",
-            body: {
-                old_password: data.old_password,
-                new_password: data.new_password,
-                confirmation: data.confirmation,
-            },
+    if (el.changePwForm) {
+        el.changePwForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            clearMessage(el.pwAlert);
+            const data = Object.fromEntries(new FormData(el.changePwForm));
+            if (data.new_password !== data.confirmation) {
+                showMessage(
+                    el.pwAlert,
+                    "error",
+                    "Mật khẩu xác nhận không khớp.",
+                );
+                return;
+            }
+            setBusy(el.pwSubmit, true, "Đang cập nhật...");
+            const res = await apiRequest("/api/auth/change-password", {
+                method: "POST",
+                body: {
+                    old_password: data.old_password,
+                    new_password: data.new_password,
+                    confirmation: data.confirmation,
+                },
+            });
+            setBusy(el.pwSubmit, false);
+            if (res.status === 401) {
+                kickToLogin("info", "Phiên đăng nhập đã hết hạn.");
+                return;
+            }
+            if (res.ok) {
+                el.changePwForm.reset();
+                showMessage(
+                    el.pwAlert,
+                    "success",
+                    res.payload?.message || "Đổi mật khẩu thành công.",
+                );
+            } else {
+                showMessage(
+                    el.pwAlert,
+                    "error",
+                    res.payload?.message || "Đổi mật khẩu thất bại.",
+                );
+            }
         });
-        setBusy(el.pwSubmit, false);
-        if (res.status === 401) {
-            kickToLogin("info", "Phiên đăng nhập đã hết hạn.");
-            return;
-        }
-        if (res.ok) {
-            el.changePwForm.reset();
-            showMessage(el.pwAlert, "success", res.payload?.message || "Đổi mật khẩu thành công.");
-        } else {
-            showMessage(el.pwAlert, "error", res.payload?.message || "Đổi mật khẩu thất bại.");
-        }
-    });
+    }
 
     if (el.issueCodeForm) {
         el.issueCodeForm.addEventListener("submit", async (event) => {
@@ -530,12 +623,24 @@
             }
             if (res.ok && res.payload?.data?.code) {
                 lastIssuedRawCode = res.payload.data.code;
-                applyRoleBadge(el.issuedRoleBadge, res.payload.data.role || el.issueRole.value);
-                el.issuedCodeValue.textContent = formatCodeForHumans(lastIssuedRawCode);
+                applyRoleBadge(
+                    el.issuedRoleBadge,
+                    res.payload.data.role || el.issueRole.value,
+                );
+                el.issuedCodeValue.textContent =
+                    formatCodeForHumans(lastIssuedRawCode);
                 setVisible(el.issuedCodeBox, true);
-                showMessage(el.codeAlert, "success", res.payload?.message || "Đã tạo mã đăng ký.");
+                showMessage(
+                    el.codeAlert,
+                    "success",
+                    res.payload?.message || "Đã tạo mã đăng ký.",
+                );
             } else {
-                showMessage(el.codeAlert, "error", res.payload?.message || "Không thể tạo mã.");
+                showMessage(
+                    el.codeAlert,
+                    "error",
+                    res.payload?.message || "Không thể tạo mã.",
+                );
             }
         });
     }
@@ -547,7 +652,11 @@
                 await navigator.clipboard.writeText(lastIssuedRawCode);
                 showMessage(el.codeAlert, "success", "Đã sao chép mã đăng ký.");
             } catch (_err) {
-                showMessage(el.codeAlert, "info", `Mã đăng ký: ${lastIssuedRawCode}`);
+                showMessage(
+                    el.codeAlert,
+                    "info",
+                    `Mã đăng ký: ${lastIssuedRawCode}`,
+                );
             }
         });
     }

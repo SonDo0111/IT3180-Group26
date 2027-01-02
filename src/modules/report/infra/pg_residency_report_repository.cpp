@@ -51,8 +51,23 @@ ResidencyReport PgResidencyReportRepository::read(const ReportPeriod& period) co
         SELECT movement.resident_id,movement.apartment_code,r.full_name,movement.kind,
             to_char(movement.start_date,'YYYY-MM-DD'),coalesce(to_char(movement.end_date,'YYYY-MM-DD'),'')
         FROM (
-            SELECT resident_id,apartment_code,record_type AS kind,start_date,end_date
-            FROM temporary_residency_records WHERE start_date < $2::date AND end_date >= $1::date
+            SELECT tr.resident_id,
+                coalesce(next_transfer.source_apartment,r_tr.apartment_code) AS apartment_code,
+                tr.record_type AS kind,tr.start_date,tr.end_date
+            FROM temporary_residency_records tr
+            JOIN residents r_tr ON r_tr.id=tr.resident_id
+            LEFT JOIN LATERAL (
+                SELECT source_apartment FROM resident_household_transfers t
+                WHERE t.resident_id=tr.resident_id AND t.transfer_date >= $2::date
+                ORDER BY t.transfer_date,t.id LIMIT 1
+            ) next_transfer ON true
+            WHERE tr.start_date < $2::date AND tr.end_date >= $1::date
+              AND NOT EXISTS (
+                  SELECT 1 FROM resident_lifecycle_events dep
+                  WHERE dep.resident_id=tr.resident_id
+                    AND dep.event_type IN ('MOVE_OUT','DEATH')
+                    AND dep.event_date < $1::date
+              )
             UNION ALL
             SELECT resident_id,apartment_code,event_type,event_date,NULL::date
             FROM resident_lifecycle_events WHERE event_date >= $1::date AND event_date < $2::date
