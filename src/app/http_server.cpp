@@ -192,6 +192,10 @@ int main()
                "/styles.css")([] { return webPage("web/styles.css", "text/css; charset=utf-8"); });
     CROW_ROUTE(app,
                "/app.js")([] { return webPage("web/app.js", "text/javascript; charset=utf-8"); });
+    CROW_ROUTE(app, "/navigation.css")(
+        [] { return webPage("web/navigation.css", "text/css; charset=utf-8"); });
+    CROW_ROUTE(app, "/confirm.js")(
+        [] { return webPage("web/confirm.js", "text/javascript; charset=utf-8"); });
     CROW_ROUTE(app, "/fees.html")([] { return webPage("web/fees.html"); });
     CROW_ROUTE(app, "/invoices.html")([] { return webPage("web/invoices.html"); });
     CROW_ROUTE(app, "/reports.html")([] { return webPage("web/reports.html"); });

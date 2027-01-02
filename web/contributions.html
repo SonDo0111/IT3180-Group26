@@ -110,6 +110,7 @@
                 }
             }
         </style>
+        <link rel="stylesheet" href="/navigation.css" />
     </head>
     <body>
         <header>
@@ -267,6 +268,7 @@
                 </button>
             </section>
         </main>
+        <script src="/confirm.js"></script>
         <script>
             const el = (id) => document.getElementById(id);
             const fmt = (amount) =>
@@ -398,7 +400,7 @@
                             },
                         );
                     button(actions, "Xóa", async () => {
-                        if (!confirm("Xóa đợt đóng góp " + campaign.name + "?"))
+                        if (!(await askConfirmation("Xóa đợt đóng góp " + campaign.name + "?")))
                             return;
                         const result = await request(
                             api + "/campaigns/" + campaign.id,

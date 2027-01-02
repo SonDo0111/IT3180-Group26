@@ -5,8 +5,33 @@
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>BlueMoon</title>
         <link rel="stylesheet" href="/styles.css" />
+        <link rel="stylesheet" href="/navigation.css" />
     </head>
     <body>
+        <div class="tower">
+            <svg id="facade" viewBox="0 0 760 900" preserveAspectRatio="xMidYMax slice" aria-hidden="true"></svg>
+            <div><b>BlueMoon</b><span>Quản lý hộ khẩu và thu phí chung cư</span></div>
+        </div>
+        <script>
+            (function drawFacade() {
+                const box = (x, y, w, h, fill) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`;
+                let art = '<circle cx="548" cy="322" r="86" fill="#dfe7fb"/><circle cx="596" cy="300" r="14" fill="#c9d5f3"/>' +
+                    '<circle cx="572" cy="268" r="8" fill="#c9d5f3"/>' + box(-900, 640, 1090, 260, '#1d2f5f') +
+                    box(620, 560, 1200, 340, '#1d2f5f') + box(270, 340, 290, 560, '#2b4180') + box(386, 314, 58, 26, '#2b4180');
+                for (let floor = 30; floor >= 6; floor -= 1) {
+                    const y = 356 + (30 - floor) * 17.6;
+                    for (let unit = 0; unit < 8; unit += 1) {
+                        const lit = (floor * 7 + unit * unit * 5 + floor * unit * 3) % 11 < 3;
+                        art += box(286 + unit * 33.2, y, 22, 10.5, lit ? '#f5c451' : '#1b2c59');
+                    }
+                    if (floor % 5 === 0 || floor === 6) {
+                        art += `<text x="256" y="${y + 10}" text-anchor="end" font-size="13" fill="#a9b7dc">${String(floor).padStart(2, '0')}</text>`;
+                    }
+                }
+                for (let door = 0; door < 4; door += 1) art += box(290 + door * 65, 826, 55, 74, '#16244a');
+                document.querySelector('#facade').innerHTML = art;
+            })();
+        </script>
         <header class="topbar">
             <div class="topbar-inner">
                 <a class="brand" href="/login.html">

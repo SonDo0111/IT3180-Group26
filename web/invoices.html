@@ -124,6 +124,7 @@
                 }
             }
         </style>
+        <link rel="stylesheet" href="/navigation.css" />
     </head>
     <body>
         <header class="topbar">
@@ -312,6 +313,7 @@
                 <p id="void-error" role="alert"></p>
             </dialog>
         </main>
+        <script src="/confirm.js"></script>
         <script>
             const month = document.querySelector("#period");
             const message = document.querySelector("#message");
@@ -573,9 +575,9 @@
                     } catch (error) {
                         if (!error.data?.excess_vnd) throw error;
                         if (
-                            !window.confirm(
+                            !(await askConfirmation(
                                 `Khoản thu dư ${currency.format(error.data.excess_vnd)}. Xác nhận ghi vào số dư hộ?`,
-                            )
+                            ))
                         )
                             return;
                         result = await request(`/invoices/${id}/payments`, {

@@ -330,9 +330,9 @@ async function vMoveOut(c) {
             if (error.status !== 409 || !Number.isSafeInteger(debt))
                 throw error;
             if (
-                !window.confirm(
+                !(await askConfirmation(
                     `Hộ còn nợ ${num(debt)} đ. Xác nhận vẫn ghi nhận chuyển đi?`,
-                )
+                ))
             ) {
                 fm.querySelector("button[type=submit]").disabled = false;
                 return;
